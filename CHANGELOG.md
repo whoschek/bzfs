@@ -6,11 +6,16 @@ This release hardens command-line validation and makes dataset selection and cle
 the entire subtree of an excluded dataset, and `bzfs` stops before deleting empty destination datasets if `zfs list`
 fails.
 
+- [bzfs_jobrunner] feat: Add
+  [--job-process-rlimit](https://github.com/whoschek/bzfs/blob/main/README_bzfs_jobrunner.md#--job-process-rlimit) CLI
+  option.
 - [bzfs] fix: Enhance validation: reject ambiguous absolute paths in `--include-dataset` and `--exclude-dataset`.
 - [bzfs] fix: Enhance validation of `--exclude-dataset-property`.
 - [bzfs] fix: Enhance validation of `--zfs-send-program-opts` and `--zfs-recv-program-opt(s)`.
 - [bzfs] fix: Enhance validation of `--pv-program-opts` and `--compression-program-opts`.
 - [bzfs] fix: Enhance validation of `--include-snapshot-plan`.
+- [bzfs] fix: Enhance validation of `--create-src-snapshots-plan`, `--monitor-snapshots` and
+  `--delete-dst-snapshots-except-plan` CLI options.
 - [bzfs] fix: Enhance validation of dataset names.
 - [bzfs_jobrunner] fix: Enhance validation of `--root-dataset-pairs`.
 - [bzfs_jobrunner] chore: `--spawn-process-per-job`: harden process env.
@@ -27,6 +32,7 @@ fails.
   bidirectional stderr pipe (cont'd).
 - [bzfs] perf: Skip property value reads for `--zfs-recv-x-*`.
 - [bzfs] Also run nightly tests on python-3.16-dev.
+- [dev] Cut down the number of optional development dependencies.
 
 ## [1.26.1] - November 4, 2026
 
