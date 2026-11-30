@@ -19,8 +19,11 @@ from __future__ import (
 )
 import contextlib
 import logging
+import os
 import re
 import subprocess
+import sys
+import tempfile
 import threading
 import time
 import unittest
@@ -754,6 +757,35 @@ class TestAdditionalHelpers(AbstractTestCase):
             bzfs.main()
         self.assertEqual(DIE_STATUS, ctx.exception.code)
 
+    def test_main_log_init_failure_exits_with_fatal_status(self) -> None:
+        """Use a regular file as the log directory so CLI startup fails even when running as root."""
+        with tempfile.NamedTemporaryFile(prefix="bzfs-logs-") as log_file:
+            cmd = [sys.executable, "-m", "bzfs_main.bzfs", "--log-dir", log_file.name, "--dryrun=send", "src", "dst"]
+            result = subprocess.run(
+                cmd, capture_output=True, text=True, check=False, env=dict(os.environ, PYTHON_COLORS="0")
+            )
+            self.assertEqual(DIE_STATUS, result.returncode, result.stderr)
+            self.assertRegex(result.stderr, rf"(?m)^FileExistsError: .*: {re.escape(repr(log_file.name))}$")
+            self.assertIn("Traceback (most recent call last)", result.stderr)
+
+    def test_main_reports_invalid_snapshot_plan(self) -> None:
+        """Check fatal status on invalid snapshot plan."""
+        with self.assertRaises(SyntaxError) as syntax_error:
+            compile(source="{", filename="<plan>", mode="eval")  # SyntaxError wording varies across Python versions
+        for option in ("--include-snapshot-plan", "--delete-dst-snapshots-except-plan"):
+            for value, reason in [
+                ("{", syntax_error.exception.msg),
+                ("daily", "malformed node or string"),
+                ("[]", "must be of type dict but got list"),
+                ("{'prod': {'onsite': {'daily': '7'}}}", "Period amount must be a non-negative integer: '7'"),
+            ]:
+                with self.subTest(option=option, value=value):
+                    cmd = [sys.executable, "-m", "bzfs_main.bzfs", "--dryrun=send", f"{option}={value}", "src", "dst"]
+                    result = subprocess.run(cmd, capture_output=True, text=True, check=False)
+                    self.assertEqual(DIE_STATUS, result.returncode, result.stderr)
+                    self.assertIn(f"{option}: {reason}", result.stderr)
+                    self.assertTrue(result.stderr.endswith("\n"), repr(result.stderr))
+
     @patch("bzfs_main.bzfs.Job.run_main")
     def test_run_main_delegates_to_job(self, mock_run_main: MagicMock) -> None:
         args = self.argparser_parse_args(["src", "dst"])
@@ -938,19 +970,19 @@ class TestArgumentParser(AbstractTestCase):
         parser = bzfs.argument_parser()
         with self.assertRaises(SystemExit) as e, suppress_output():
             parser.parse_args(["--retries=1"])
-        self.assertEqual(2, e.exception.code)
+        self.assertEqual(DIE_STATUS, e.exception.code)
 
     def test_missing_dst_dataset(self) -> None:
         parser = bzfs.argument_parser()
         with self.assertRaises(SystemExit) as e, suppress_output():
             parser.parse_args(["src_dataset"])  # Each SRC_DATASET must have a corresponding DST_DATASET
-        self.assertEqual(2, e.exception.code)
+        self.assertEqual(DIE_STATUS, e.exception.code)
 
     def test_program_must_not_be_empty_string(self) -> None:
         parser = bzfs.argument_parser()
         with self.assertRaises(SystemExit) as e, suppress_output():
             parser.parse_args(["src_dataset", "src_dataset", "--zfs-program="])
-        self.assertEqual(2, e.exception.code)
+        self.assertEqual(DIE_STATUS, e.exception.code)
 
     def test_force_delete_dst_tmp_bookmarks_requires_skip_replication(self) -> None:
         """Requires cleanup to be isolated from replication within the same invocation."""
@@ -1662,29 +1694,36 @@ class TestJobMethods(AbstractTestCase):
             msg,
         )
 
-    def test_run_main_log_init_value_error_logs_with_exc_info(self) -> None:
-        """Ensures Job.run_main logs unexpected log-init errors with exc_info enabled."""
+    def test_run_main_log_init_value_error_propagates(self) -> None:
+        """Leave unexpected log initialization errors to the caller so it can report the traceback once."""
         args = self.argparser_parse_args(args=["src", "dst"])
-        job = bzfs.Job()
+        error = ValueError("boom")
+        with (
+            patch("bzfs_main.bzfs.LogParams", side_effect=error),
+            patch("bzfs_main.bzfs.get_simple_logger") as fallback,
+            self.assertRaises(ValueError) as ctx,
+        ):
+            bzfs.Job().run_main(args)
+        self.assertIs(error, ctx.exception)
+        fallback.assert_not_called()
 
+    def test_run_main_log_init_called_process_error_logs_with_exc_info(self) -> None:
+        """Report a subprocess failure with its traceback before the CLI converts it to an exit code."""
+        args = self.argparser_parse_args(args=["src", "dst"])
+        error = subprocess.CalledProcessError(5, ["cmd"])
         simple_log = MagicMock(spec=logging.Logger)
 
         with (
-            patch("bzfs_main.bzfs.LogParams", side_effect=ValueError("boom")),
+            patch("bzfs_main.bzfs.LogParams", side_effect=error),
             patch("bzfs_main.bzfs.get_simple_logger", return_value=simple_log) as mock_get_simple_logger,
             patch("bzfs_main.bzfs.reset_logger") as mock_reset_logger,
         ):
-            with self.assertRaises(ValueError), suppress_output():
-                job.run_main(args)
+            with self.assertRaises(subprocess.CalledProcessError) as ctx:
+                bzfs.Job().run_main(args)
 
+        self.assertIs(error, ctx.exception)
         mock_get_simple_logger.assert_called_once()
-        simple_log.error.assert_called_once()
-        msg, err = simple_log.error.call_args[0]
-        kw = simple_log.error.call_args.kwargs
-        self.assertEqual("Log init: %s", msg)
-        self.assertIsInstance(err, ValueError)
-        self.assertEqual({"exc_info": True}, kw)
-
+        simple_log.critical.assert_called_once_with("Log init: %s", error, exc_info=True)
         mock_reset_logger.assert_called_once_with(simple_log)
 
 

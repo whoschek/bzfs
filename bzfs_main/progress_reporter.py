@@ -22,7 +22,6 @@ are designed for minimal synchronization overhead.
 from __future__ import (
     annotations,
 )
-import argparse
 import glob
 import os
 import re
@@ -63,6 +62,7 @@ from typing import (
 from bzfs_main.util.utils import (
     FILE_PERMISSIONS,
     LOG_STDOUT,
+    CustomArgumentParser,
     InterruptibleSleep,
     human_readable_bytes,
     open_nofollow,
@@ -356,7 +356,7 @@ class ProgressReporter:
 
     def _get_update_intervals(self) -> tuple[float, float]:
         """Extracts polling intervals from ``pv_program_opts``."""
-        parser = argparse.ArgumentParser(allow_abbrev=False)
+        parser = CustomArgumentParser(allow_abbrev=False)
         parser.add_argument("--interval", "-i", type=float, default=1)
         parser.add_argument("--average-rate-window", "-m", type=float, default=30)
         args, _ = parser.parse_known_args(args=self._pv_program_opts)

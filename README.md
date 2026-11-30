@@ -885,7 +885,7 @@ usage: bzfs [-h]
 
 <span id="--include-snapshot-plan" class="man-option-title">**--include-snapshot-plan** *DICT_STRING*</span> <a href="#--include-snapshot-plan" title="Permalink to --include-snapshot-plan" aria-label="Permalink to --include-snapshot-plan" class="man-option-permalink">&#x1F517;</a>
 
-- Replication periods to be used if replicating snapshots within the selected destination datasets. Has the same format as
+- Replication periods to be used if replicating snapshots to the selected destination datasets. Has the same format as
   --create-src-snapshots-plan and --delete-dst-snapshots-except-plan (see below). Snapshots that do not match a period will
   not be replicated. To avoid unexpected surprises, make sure to carefully specify ALL snapshot names and periods that shall
   be replicated, in combination with --dryrun.

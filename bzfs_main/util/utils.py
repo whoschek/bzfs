@@ -23,6 +23,7 @@ from __future__ import (
     annotations,
 )
 import argparse
+import ast
 import base64
 import bisect
 import contextlib
@@ -93,6 +94,7 @@ from typing import (
     SupportsIndex,
     TextIO,
     TypeVar,
+    Union,
     cast,
     final,
 )
@@ -691,7 +693,7 @@ def urlsafe_base64(
 
 
 def die(msg: str, exit_code: int = DIE_STATUS, parser: argparse.ArgumentParser | None = None) -> NoReturn:
-    """Exits the program with ``exit_code`` after logging ``msg``."""
+    """Exits the program with ``exit_code``."""
     if parser is None:
         ex = SystemExit(msg)
         ex.code = exit_code
@@ -954,7 +956,7 @@ def nsuffix(s: str) -> str:
 
 def format_dict(dictionary: Mapping[_K_, _V_]) -> str:
     """Returns a formatted dictionary using repr for consistent output."""
-    return f'"{dictionary}"'
+    return format_obj(dictionary)
 
 
 def format_obj(obj: object) -> str:
@@ -1031,6 +1033,32 @@ def validate_file_permissions(path: str, mode: int) -> None:
             f"{path!r} has permissions {st_mode:03o} aka {stat.filemode(st_mode)[1:]}, "
             f"not {mode:03o} aka {stat.filemode(mode)[1:]})"
         )
+
+
+def validate_type(value: Any, expected_type: Any, name: str, *, fn: Callable[[str], None]) -> None:
+    """Checks ``value`` is instance of ``expected_type`` or union thereof."""
+    if hasattr(expected_type, "__origin__") and expected_type.__origin__ is Union:  # for compat with python < 3.10
+        union_types = expected_type.__args__
+        for t in union_types:
+            if isinstance(value, t):
+                return
+        type_msg: str = " or ".join([t.__name__ for t in union_types])
+        fn(f"{name} must be of type {type_msg} but got {type(value).__name__}: {value!r}")
+    elif not isinstance(value, expected_type):
+        fn(f"{name} must be of type {expected_type.__name__} but got {type(value).__name__}: {value!r}")
+
+
+def validate_literal_eval(s: str, expected_type: Any, context: str, *, fn: Callable[[str], NoReturn]) -> Any:
+    """Validates and returns ast.literal_eval(s) as the given expected type."""
+    try:
+        obj = ast.literal_eval(s)
+    except SyntaxError as e:
+        fn(f"{context} {e.msg}")
+    except (TypeError, ValueError) as e:
+        fn(f"{context} {e}")
+    else:
+        validate_type(obj, expected_type, context, fn=fn)
+        return obj
 
 
 def parse_duration_to_milliseconds(duration: str, *, regex_suffix: str = "", context: str = "") -> int:
@@ -1215,6 +1243,16 @@ class JobStats:
         running = self.jobs_running
         t = "avg_completion_time:" + human_readable_duration(self.sum_elapsed_nanos / max(1, completed))
         return f"all:{al}, started:{pct(started)}, completed:{pct(completed)}, failed:{pct(failed)}, running:{running}, {t}"
+
+
+#############################################################################
+@final
+class CustomArgumentParser(argparse.ArgumentParser):
+    """Parser that exits with custom error code on invalid arguments."""
+
+    def exit(self, status: int = 0, message: str | None = None) -> NoReturn:
+        """Returns with custom error code."""
+        super().exit(DIE_STATUS if status == 2 else status, message)
 
 
 #############################################################################
@@ -1518,6 +1556,24 @@ class SynchronousExecutor(Executor):
     def executor_for(cls, max_workers: int) -> Executor:
         """Factory returning a SynchronousExecutor if 0 <= max_workers <= 1; else a ThreadPoolExecutor."""
         return cls() if 0 <= max_workers <= 1 else ThreadPoolExecutor(max_workers=max_workers)
+
+
+#############################################################################
+@contextlib.contextmanager
+def system_exit_hook() -> Generator[None]:
+    """Context manager that exits the process with statuscode = DIE_STATUS on exceptions other than SystemExit and
+    KeyboardInterrupt."""
+    try:
+        yield
+    except (SystemExit, KeyboardInterrupt):
+        raise
+    except BaseException as exc:
+        try:
+            sys.excepthook(type(exc), exc, exc.__traceback__)
+        except BaseException:
+            sys.__excepthook__(type(exc), exc, exc.__traceback__)
+        finally:  # exit with DIE_STATUS even if reporting fails
+            raise SystemExit(DIE_STATUS) from exc
 
 
 #############################################################################

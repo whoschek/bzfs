@@ -29,6 +29,7 @@ import socket
 import stat
 import subprocess
 import sys
+import tempfile
 import time
 import uuid
 from collections import (
@@ -650,7 +651,7 @@ class LocalTestCase(IntegrationTestCase):
             "--delete-dst-snapshots",
             "--delete-dst-snapshots-except-plan",
             str({}),  # error out on empty dict as deleting all snapshots is likely a pilot error rather than intended
-            expected_status=2,
+            expected_status=DIE_STATUS,
         )
         self.assert_snapshot_names(ibase.SRC_ROOT_DATASET, ["s1_onsite_2024-01-04_00:00:00_adhoc"])
 
@@ -661,7 +662,7 @@ class LocalTestCase(IntegrationTestCase):
             "--delete-dst-snapshots",
             "--delete-dst-snapshots-except-plan",
             str({"s1": {"onsite": {"secondly": -1, "hourly": 1}}}),  # parser error: negative int isn't accepted
-            expected_status=2,
+            expected_status=DIE_STATUS,
         )
 
     def test_delete_dst_snapshots_except_with_source(self) -> None:
@@ -1388,13 +1389,13 @@ class LocalTestCase(IntegrationTestCase):
 
     def test_basic_replication_with_no_datasets_1(self) -> None:
         self.setup_basic()
-        self.run_bzfs(expected_status=2)
+        self.run_bzfs(expected_status=DIE_STATUS)
 
     @patch("sys.argv", ["bzfs.py"])
     def test_basic_replication_with_no_datasets_2(self) -> None:
         with self.assertRaises(SystemExit) as e:
             bzfs.main()
-        self.assertEqual(2, e.exception.code)
+        self.assertEqual(DIE_STATUS, e.exception.code)
 
     def test_basic_replication_dataset_with_spaces(self) -> None:
         d1 = " foo  zoo  "
@@ -6385,7 +6386,7 @@ class LocalTestCase(IntegrationTestCase):
                     "--create-src-snapshots",
                     "--prune-src-snapshots",
                     *(["--nonexistingoption"] + push_args),
-                    expected_status=2,
+                    expected_status=DIE_STATUS,
                 )
                 self.assertEqual(2, len(snapshots(ibase.SRC_ROOT_DATASET)))
                 self.assertEqual(2, len(bookmarks(ibase.SRC_ROOT_DATASET)))
@@ -6396,7 +6397,7 @@ class LocalTestCase(IntegrationTestCase):
                     "--create-src-snapshots",
                     "--root-dataset-pairs",
                     *(push_args[2:]),  # Each SRC_DATASET must have a corresponding DST_DATASET
-                    expected_status=2,
+                    expected_status=DIE_STATUS,
                 )
                 self.assertEqual(2, len(snapshots(ibase.SRC_ROOT_DATASET)))
                 self.assertEqual(2, len(bookmarks(ibase.SRC_ROOT_DATASET)))
@@ -6415,7 +6416,7 @@ class LocalTestCase(IntegrationTestCase):
                 # error: the following arguments are required: --root-dataset-pairs
                 with self.assertRaises(SystemExit) as context:
                     bzfs_jobrunner.main()
-                self.assertEqual(2, context.exception.code)
+                self.assertEqual(DIE_STATUS, context.exception.code)
 
                 # cmd = ["find", get_home_directory()]
                 # subprocess.run(args=cmd, stdin=DEVNULL, check=True)
@@ -6591,6 +6592,30 @@ class LocalTestCase(IntegrationTestCase):
             if held_snapshot in snapshots(ibase.SRC_ROOT_DATASET):
                 run_cmd(SUDO_CMD + ["zfs", "release", hold_tag, held_snapshot])
                 self.assertEqual("0", snapshot_property(held_snapshot, "userrefs"))
+
+    def test_jobrunner_log_init_failure_exits_with_fatal_status(self) -> None:
+        """bzfs_jobrunner must return fatal status when the worker cannot create its log directory, both with and without
+        --spawn-process-per-job mode."""
+        with tempfile.NamedTemporaryFile(prefix="bzfs-logs-") as log_file:
+            cmd = [
+                sys.executable,
+                "-m",
+                "bzfs_main.bzfs_jobrunner",
+                "--job-id=log-init-failure",
+                "--src-hosts=['localhost']",
+                "--create-src-snapshots",
+                "--dryrun",
+                f"--log-dir={log_file.name}",
+                "--root-dataset-pairs",
+                ibase.SRC_ROOT_DATASET,
+                DUMMY_DATASET,
+            ]
+            for flags in ([], ["--spawn-process-per-job"]):
+                with self.subTest(flags=flags):
+                    result = subprocess.run(cmd + flags, capture_output=True, text=True, check=False)
+                    self.assertEqual(DIE_STATUS, result.returncode, msg=result.stderr)
+                    self.assertIn("FileExistsError", result.stderr)
+                    self.assertIn(log_file.name, result.stderr)
 
     def test_jobrunner_exit_status_when_monitoring_multiple_root_datasets(self) -> None:
         """Verify CLI exit code severity when monitoring multiple root datasets using real snapshots.

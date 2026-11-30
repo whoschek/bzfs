@@ -111,36 +111,36 @@ class TestHelperFunctions(AbstractTestCase):
         """Ensure validate_type accepts expected types and exits on mismatches quietly."""
         self.job.validate_type("foo", str, "name")
         self.job.validate_type(123, int, "name")
-        with self.assertLogs(self.job.log, level="ERROR"), self.assertRaises(SystemExit):
+        with self.assertRaises(SystemExit):
             self.job.validate_type(123, str, "name")
-        with self.assertLogs(self.job.log, level="ERROR"), self.assertRaises(SystemExit):
+        with self.assertRaises(SystemExit):
             self.job.validate_type("foo", int, "name")
-        with self.assertLogs(self.job.log, level="ERROR"), self.assertRaises(SystemExit):
+        with self.assertRaises(SystemExit):
             self.job.validate_type(None, str, "name")
         self.job.validate_type("foo", Union[str, int], "name")
         self.job.validate_type(123, Union[str, int], "name")
-        with self.assertLogs(self.job.log, level="ERROR"), self.assertRaises(SystemExit):
+        with self.assertRaises(SystemExit):
             self.job.validate_type([], Union[str, int], "name")
-        with self.assertLogs(self.job.log, level="ERROR"), self.assertRaises(SystemExit):
+        with self.assertRaises(SystemExit):
             self.job.validate_type(None, Union[str, int], "name")
 
     def test_validate_non_empty_string(self) -> None:
         """Reject empty strings while keeping the log output silent."""
         self.job.validate_non_empty_string("valid_string", "name")
-        with self.assertLogs(self.job.log, level="ERROR"), self.assertRaises(SystemExit):
+        with self.assertRaises(SystemExit):
             self.job.validate_non_empty_string("", "name")
 
     def test_validate_non_negative_int(self) -> None:
         """Verify negative integers abort without leaking error logs."""
         self.job.validate_non_negative_int(1, "name")
         self.job.validate_non_negative_int(0, "name")
-        with self.assertLogs(self.job.log, level="ERROR"), self.assertRaises(SystemExit):
+        with self.assertRaises(SystemExit):
             self.job.validate_non_negative_int(-1, "name")
 
     def test_validate_true(self) -> None:
         """Expect false values to trigger exit, capturing any error message."""
         self.job.validate_true(1, "name")
-        with self.assertLogs(self.job.log, level="ERROR"), self.assertRaises(SystemExit):
+        with self.assertRaises(SystemExit):
             self.job.validate_true(0, "name")
 
     def test_validate_is_subset(self) -> None:
@@ -148,13 +148,13 @@ class TestHelperFunctions(AbstractTestCase):
         self.job.validate_is_subset(["1"], ["1", "2"], "x", "y")
         self.job.validate_is_subset([], ["1", "2"], "x", "y")
         self.job.validate_is_subset([], [], "x", "y")
-        with self.assertLogs(self.job.log, level="ERROR"), self.assertRaises(SystemExit):
+        with self.assertRaises(SystemExit):
             self.job.validate_is_subset(["3"], ["1", "2"], "x", "y")
-        with self.assertLogs(self.job.log, level="ERROR"), self.assertRaises(SystemExit):
+        with self.assertRaises(SystemExit):
             self.job.validate_is_subset(["3", "4"], [], "x", "y")
-        with self.assertLogs(self.job.log, level="ERROR"), self.assertRaisesRegex(SystemExit, "x must be an Iterable"):
+        with self.assertRaisesRegex(SystemExit, "x must be an Iterable"):
             self.job.validate_is_subset("a", ["a"], "x", "y")  # pyrefly: ignore[string-as-iterable]  # Test invalid input.
-        with self.assertLogs(self.job.log, level="ERROR"), self.assertRaisesRegex(SystemExit, "y must be an Iterable"):
+        with self.assertRaisesRegex(SystemExit, "y must be an Iterable"):
             self.job.validate_is_subset(["a"], "a", "x", "y")  # pyrefly: ignore[string-as-iterable]  # Test invalid input.
 
     def _make_mock_socket(self, bind_side_effect: Exception | None = None) -> MagicMock:
@@ -267,13 +267,13 @@ class TestParseSrcHosts(AbstractTestCase):
         with self.assertRaises(SystemExit) as cm, suppress_output(), suppress_logger(self.job.log):
             self.job.parse_src_hosts_from_cli_or_stdin("[not_a_name]")
         self.assertEqual(DIE_STATUS, cm.exception.code)
-        self.assertIn("Invalid --src-hosts format:", str(cm.exception))
+        self.assertIn("--src-hosts: malformed node or string", str(cm.exception))
 
     def test_cli_value_not_a_list(self) -> None:
         with self.assertRaises(SystemExit) as cm, suppress_output(), suppress_logger(self.job.log):
             self.job.parse_src_hosts_from_cli_or_stdin("'single'")
         self.assertEqual(DIE_STATUS, cm.exception.code)
-        self.assertIn("expected a Python list literal", str(cm.exception))
+        self.assertIn("--src-hosts: must be of type list but got str", str(cm.exception))
 
     # ---- raw_src_hosts missing -> read from stdin ----
     @staticmethod
@@ -306,7 +306,7 @@ class TestParseSrcHosts(AbstractTestCase):
             with self.assertRaises(SystemExit) as cm, suppress_output(), suppress_logger(self.job.log):
                 self.job.parse_src_hosts_from_cli_or_stdin(None)
             self.assertEqual(DIE_STATUS, cm.exception.code)
-            self.assertIn("Invalid --src-hosts format:", str(cm.exception))
+            self.assertIn("--src-hosts: malformed node or string", str(cm.exception))
 
     def test_stdin_not_a_list_raises(self) -> None:
         fake = self._fake_stdin(data="'abc'", isatty=False)
@@ -314,7 +314,7 @@ class TestParseSrcHosts(AbstractTestCase):
             with self.assertRaises(SystemExit) as cm, suppress_output(), suppress_logger(self.job.log):
                 self.job.parse_src_hosts_from_cli_or_stdin(None)
             self.assertEqual(DIE_STATUS, cm.exception.code)
-            self.assertIn("expected a Python list literal", str(cm.exception))
+            self.assertIn("--src-hosts: must be of type list but got str", str(cm.exception))
 
     def test_stdin_valid_list(self) -> None:
         fake = self._fake_stdin(data=str(["x", "y"]), isatty=False)
@@ -604,8 +604,8 @@ class TestFiltering(AbstractTestCase):
             dst_hosts={"dstX": ["tgt1"]},
             retain_dst_targets={"dstX": ["tgt2"]},
             dst_root_datasets={"dstX": ""},
-            dst_snapshot_plan={"org": {"tgt1": {"hour": 1}}},
-            monitor_snapshot_plan={"org": {"tgt1": {"hour": {"warn": "msg", "max_age": 1}}}},
+            dst_snapshot_plan={"org": {"tgt1": {"hourly": 1}}},
+            monitor_snapshot_plan={"org": {"tgt1": {"hourly": {"warning": "2 hours"}}}},
         )
         self.assertTrue(len(captured) > 0)
         self.assertTrue(any("monitor-dst-snapshots" in name for name in captured))
@@ -618,8 +618,8 @@ class TestFiltering(AbstractTestCase):
             dst_hosts={"dstX": ["tgt1", "tgt2"]},
             retain_dst_targets={"dstX": ["tgt2"]},
             dst_root_datasets={"dstX": ""},
-            dst_snapshot_plan={"org": {"tgt2": {"hour": 1}}},
-            monitor_snapshot_plan={"org": {"tgt2": {"hour": {"warn": "msg", "max_age": 1}}}},
+            dst_snapshot_plan={"org": {"tgt2": {"hourly": 1}}},
+            monitor_snapshot_plan={"org": {"tgt2": {"hourly": {"warning": "2 hours"}}}},
         )
         self.assertTrue(len(captured) > 0)
         self.assertTrue(any("monitor-dst-snapshots" in name for name in captured))
@@ -632,7 +632,7 @@ class TestFiltering(AbstractTestCase):
             dst_hosts={"dstX": ["t1", "t2"]},
             retain_dst_targets={"dstX": []},
             dst_root_datasets={"dstX": ""},
-            dst_snapshot_plan={"org": {"t1": {"hour": 1}, "t2": {"hour": 1}}},
+            dst_snapshot_plan={"org": {"t1": {"hourly": 1}, "t2": {"hourly": 1}}},
         )
         # self.assertEqual({}, captured)
         self.assertTrue(len(captured) > 0)
@@ -646,13 +646,14 @@ class TestFiltering(AbstractTestCase):
             dst_hosts={"dstX": ["t1", "t2"]},
             retain_dst_targets={"dstX": ["t2"]},
             dst_root_datasets={"dstX": ""},
-            dst_snapshot_plan={"org": {"t2": {"hour": 1}}},
+            dst_snapshot_plan={"org": {"t2": {"hourly": 1}}},
         )
         self.assertTrue(len(captured) > 0)
         self.assertTrue(any("prune-dst-snapshots" in name for name in captured))
 
 
 #############################################################################
+@patch("shutil.which", new={"zpool": "/sbin/zpool"}.get)  # Pool discovery tests mock the zpool commands
 class TestSkipDatasetsWithNonExistingDstPool(AbstractTestCase):
     def setUp(self) -> None:
         self.log_mock = MagicMock(Logger)
@@ -681,6 +682,12 @@ class TestSkipDatasetsWithNonExistingDstPool(AbstractTestCase):
     def test_empty_input_raises(self) -> None:
         with self.assertRaises(AssertionError):
             self.job.skip_nonexisting_local_dst_pools([])
+
+    def test_missing_zpool_exits_with_fatal_status(self) -> None:
+        """Missing zpool must give a fatal exit status."""
+        with patch("shutil.which", return_value=None), self.assertRaises(SystemExit) as cm:
+            self.job.skip_nonexisting_local_dst_pools([("src", "-:pool/dst")])
+        self.assertEqual(DIE_STATUS, cm.exception.code)
 
     @patch.dict("os.environ", {"bzfs_disable_skip_nonexisting_local_dst_pools": "True"})
     @patch("subprocess.run")
@@ -940,11 +947,9 @@ class TestSkipDatasetsWithNonExistingDstPool(AbstractTestCase):
     def test_unexpected_error_logs_and_raises(self, mock_run: MagicMock) -> None:
         """Pool-list failures after initialization preserve the diagnostic in both the error log and raised exit."""
         self._mock_pool_list(mock_run, "", returncode=5, stderr="boom")
-        with patch.object(self.job.log, "error") as mock_error:
-            with self.assertRaises(SystemExit) as cm:
-                self.job.skip_nonexisting_local_dst_pools([("src/dataset", "-:pool/dataset")])
+        with self.assertRaises(SystemExit) as cm:
+            self.job.skip_nonexisting_local_dst_pools([("src/dataset", "-:pool/dataset")])
         expected = "Unexpected error 5 on checking for existing local dst pools: boom"
-        mock_error.assert_called_once_with("%s", expected)
         self.assertEqual(3, cm.exception.code)
         self.assertIn(expected, str(cm.exception))
         self._assert_pool_commands(mock_run, ["pool"])
@@ -980,7 +985,6 @@ class TestSkipDatasetsWithNonExistingDstPool(AbstractTestCase):
         self.assertEqual(DIE_STATUS, cm.exception.code)
         expected = f"Unexpected error 1 on checking for existing local dst zpools: {stderr.strip()}"
         self.assertIn(expected, str(cm.exception))
-        self.log_mock.error.assert_called_once_with("%s", expected)
         self.log_mock.warning.assert_not_called()
         mock_run_subjobs.assert_not_called()
         mock_run.assert_called_once_with(
@@ -1482,11 +1486,11 @@ class TestValidateSnapshotPlan(AbstractTestCase):
         self.assertEqual(plan, self.job.validate_snapshot_plan(plan, "ctx"))
 
     def test_validate_snapshot_plan_valid(self) -> None:
-        plan = {"org": {"tgt": {"hour": 1}}}
+        plan = {"org": {"tgt": {"hourly": 1}}}
         self.assertEqual(plan, self.job.validate_snapshot_plan(plan, "ctx"))
 
     def test_validate_snapshot_plan_invalid_amount(self) -> None:
-        plan = {"org": {"tgt": {"hour": -1}}}
+        plan = {"org": {"tgt": {"hourly": -1}}}
         with self.assertRaises(SystemExit):
             self.job.validate_snapshot_plan(plan, "ctx")
 
@@ -1501,11 +1505,23 @@ class TestValidateMonitorSnapshotPlan(AbstractTestCase):
         self.assertEqual(plan, self.job.validate_monitor_snapshot_plan(plan))
 
     def test_validate_monitor_snapshot_plan_valid(self) -> None:
-        plan: bzfs_jobrunner._MonitorPlan = {"org": {"tgt": {"hour": {"warn": "msg", "max_age": 1}}}}
+        plan: bzfs_jobrunner._MonitorPlan = {
+            "org": {
+                "tgt": {
+                    "hourly": {
+                        "warning": "2 hours",
+                        "oldest_skip_holds": True,
+                        "src_snapshot_cycles": 0,
+                        "dst_snapshot_cycles": 7,
+                    },
+                    "daily": {"critical": "2 days"},
+                }
+            }
+        }
         self.assertEqual(plan, self.job.validate_monitor_snapshot_plan(plan))
 
     def test_validate_monitor_snapshot_plan_invalid_value(self) -> None:
-        plan = {"org": {"tgt": {"hour": {"warn": object()}}}}
+        plan = {"org": {"tgt": {"hourly": {"warning": object()}}}}
         with self.assertRaises(SystemExit):
             self.job.validate_monitor_snapshot_plan(plan)  # type: ignore[arg-type]
 

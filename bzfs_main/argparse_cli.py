@@ -50,6 +50,7 @@ from bzfs_main.util.check_range import (
 from bzfs_main.util.utils import (
     ENV_VAR_PREFIX,
     PROG_NAME,
+    CustomArgumentParser,
     format_dict,
 )
 
@@ -119,7 +120,7 @@ def argument_parser() -> argparse.ArgumentParser:
     ).replace(" ", "")
 
     # fmt: off
-    parser: argparse.ArgumentParser = argparse.ArgumentParser(
+    parser: argparse.ArgumentParser = CustomArgumentParser(
         prog=PROG_NAME,
         allow_abbrev=False,
         formatter_class=argparse.RawTextHelpFormatter,
@@ -604,7 +605,7 @@ $ {PROG_NAME} tank1/foo/bar tank2/boo/bar --dryrun --recursive --force --delete-
     }
     parser.add_argument(
         "--include-snapshot-plan", action=IncludeSnapshotPlanAction, default=None, metavar="DICT_STRING",
-        help="Replication periods to be used if replicating snapshots within the selected destination datasets. "
+        help="Replication periods to be used if replicating snapshots to the selected destination datasets. "
              "Has the same format as --create-src-snapshots-plan and --delete-dst-snapshots-except-plan (see below). "
              "Snapshots that do not match a period will not be replicated. To avoid unexpected surprises, make sure to "
              "carefully specify ALL snapshot names and periods that shall be replicated, in combination with --dryrun.\n\n"

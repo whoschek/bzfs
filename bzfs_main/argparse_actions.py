@@ -19,7 +19,6 @@ from __future__ import (
     annotations,
 )
 import argparse
-import ast
 import os
 import re
 from collections.abc import (
@@ -63,6 +62,8 @@ from bzfs_main.util.utils import (
     open_nofollow,
     parse_duration_to_milliseconds,
     unixtime_fromisoformat,
+    validate_literal_eval,
+    validate_type,
 )
 
 
@@ -278,7 +279,7 @@ class DatasetPairsAction(argparse.Action):
                                 )
                             datasets.append(src_root_dataset)
                             datasets.append(dst_root_dataset)
-                except OSError as e:
+                except Exception as e:
                     parser.error(f"{err_prefix}{e}")
 
         if len(datasets) % 2 != 0:
@@ -381,7 +382,7 @@ class FileOrLiteralAction(argparse.Action):
                             if line.startswith("#") or not line.strip():
                                 continue
                             extra_values.append(line)
-                except OSError as e:
+                except Exception as e:
                     parser.error(f"{err_prefix}{e}")
         current_values += extra_values
         setattr(namespace, self.dest, current_values)
@@ -410,17 +411,24 @@ class IncludeSnapshotPlanAction(argparse.Action):
         values: str,
         option_string: str | None = None,
     ) -> bool:
+        context = f"{option_string}:"
+        plan: dict[str, dict[str, dict[str, int]]] = validate_literal_eval(values, dict, context, fn=parser.error)
         xperiods: SnapshotPeriods = SnapshotPeriods()
         has_at_least_one_filter_clause: bool = False
-        for org, target_periods in ast.literal_eval(values).items():
+        for org, target_periods in plan.items():
+            validate_type(org, str, f"{context} Organization name", fn=parser.error)
             if org.startswith("!"):
-                parser.error(f"{option_string}: Organization name must not start with '!': {org!r}")
+                parser.error(f"{context} Organization name must not start with '!': {org!r}")
             prefix: str = re.escape(nprefix(org))
+            validate_type(target_periods, dict, f"{context}", fn=parser.error)
             for target, periods in target_periods.items():
+                validate_type(target, str, f"{context} Target name", fn=parser.error)
                 infix: str = re.escape(ninfix(target)) if target else YEAR_WITH_FOUR_DIGITS_REGEX.pattern
+                validate_type(periods, dict, f"{context}", fn=parser.error)
                 for period_unit, period_amount in periods.items():
-                    if not isinstance(period_amount, int) or period_amount < 0:
-                        parser.error(f"{option_string}: Period amount must be a non-negative integer: {period_amount}")
+                    validate_type(period_unit, str, f"{context} Period unit", fn=parser.error)
+                    if type(period_amount) is not int or period_amount < 0:
+                        parser.error(f"{context} Period amount must be a non-negative integer: {period_amount!r}")
                     suffix: str = re.escape(nsuffix(period_unit))
                     regex: str = f"{prefix}{infix}.*{suffix}"
                     opts += ["--new-snapshot-filter-group", f"--include-snapshot-regex={regex}"]
@@ -453,8 +461,8 @@ class DeleteDstSnapshotsExceptPlanAction(IncludeSnapshotPlanAction):
         opts += ["--delete-dst-snapshots-except"]
         if not self._add_opts(opts, parser, values, option_string=option_string):
             parser.error(
-                f"{option_string}: Cowardly refusing to delete all snapshots on"
-                f"--delete-dst-snapshots-except-plan='{values}' (which means 'retain no snapshots' aka "
+                f"{option_string}: Cowardly refusing to delete all snapshots on "
+                f"{option_string}={values!r} (which means 'retain no snapshots' aka "
                 "'delete all snapshots'). Assuming this is an unintended pilot error rather than intended carnage. "
                 "Aborting. If this is really what is intended, use `--delete-dst-snapshots --include-snapshot-regex=.*` "
                 "instead to force the deletion."
@@ -484,7 +492,7 @@ class TimeRangeAndRankRangeAction(argparse.Action):
                 return int(time_spec)
             try:
                 return timedelta(milliseconds=parse_duration_to_milliseconds(time_spec, regex_suffix=r"\s*ago"))
-            except ValueError:
+            except (ValueError, OverflowError):
                 try:
                     return unixtime_fromisoformat(time_spec)
                 except ValueError:

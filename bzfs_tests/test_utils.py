@@ -141,6 +141,7 @@ from bzfs_main.util.utils import (
     urlsafe_base64,
     validate_dataset_name,
     validate_file_permissions,
+    validate_literal_eval,
     validate_property_name,
     validate_snapshot_prefix,
     xfinally,
@@ -192,6 +193,21 @@ def suite() -> unittest.TestSuite:
 
 #############################################################################
 class TestHelperFunctions(unittest.TestCase):
+    def test_system_exit_hook_preserves_fatal_error_if_reporting_fails(self) -> None:
+        """A broken site hook must leave the original exception available for reporting and preserve the fatal status."""
+        error = ValueError("startup failed")
+        with (
+            patch.object(sys, "excepthook", side_effect=OSError("crash log unavailable")) as hook,
+            patch.object(sys, "__excepthook__") as fallback,
+            self.assertRaises(SystemExit) as ctx,
+            utils.system_exit_hook(),
+        ):
+            raise error
+        self.assertEqual(utils.DIE_STATUS, ctx.exception.code)
+        self.assertIs(error, ctx.exception.__cause__)
+        hook.assert_called_once_with(ValueError, error, error.__traceback__)
+        fallback.assert_called_once_with(ValueError, error, error.__traceback__)
+
     def test_die_with_parser(self) -> None:
         parser = argparse.ArgumentParser()
         with self.assertRaises(SystemExit), suppress_output():
@@ -557,6 +573,35 @@ class TestHelperFunctions(unittest.TestCase):
                 with self.assertRaises(AssertionError) as cm:
                     validate_snapshot_prefix(name, dataset, **options)
                 self.assertEqual(f"Invalid ZFS snapshot name: {name} for dataset: {dataset}", str(cm.exception))
+
+    def test_validate_literal_eval_valid(self) -> None:
+        """Return the parsed containers used by the host and snapshot plan options."""
+        self.assertEqual(["host1", "host2"], validate_literal_eval("['host1', 'host2']", list, "--src-hosts:", fn=self.fail))
+        self.assertEqual(
+            {"prod": {"onsite": {"daily": 7}}},
+            validate_literal_eval("{'prod': {'onsite': {'daily': 7}}}", dict, "--src-snapshot-plan:", fn=self.fail),
+        )
+
+    def test_validate_literal_eval_syntax_error(self) -> None:
+        """Pass the option and Python's version-specific syntax message to the caller's error handler."""
+        with self.assertRaises(SyntaxError) as error:
+            compile("{", "<plan>", "eval")
+        with self.assertRaises(SystemExit) as cm:
+            validate_literal_eval("{", dict, "--src-snapshot-plan:", fn=sys.exit)
+        self.assertEqual(f"--src-snapshot-plan: {error.exception.msg}", cm.exception.code)
+
+    def test_validate_literal_eval_invalid_values(self) -> None:
+        """Report the option and the reason when a valid expression cannot produce the requested literal."""
+        for literal, reason in (
+            ("dict()", "malformed node or string"),
+            ("{[]: 1}", "unhashable type: 'list'"),
+            ("['host1']", "must be of type dict but got list: ['host1']"),
+        ):
+            with self.subTest(literal=literal):
+                with self.assertRaises(SystemExit) as cm:
+                    validate_literal_eval(literal, dict, "--dst-hosts:", fn=sys.exit)
+                self.assertTrue(str(cm.exception).startswith("--dst-hosts: "), str(cm.exception))
+                self.assertIn(reason, str(cm.exception))
 
 
 #############################################################################

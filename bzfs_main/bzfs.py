@@ -201,6 +201,7 @@ from bzfs_main.util.utils import (
     sort_datasets,
     sort_datasets_key,
     stderr_to_str,
+    system_exit_hook,
     termination_signal_handler,
     validate_dataset_name,
     validate_property_name,
@@ -230,17 +231,18 @@ def argument_parser() -> argparse.ArgumentParser:
 
 def main() -> None:
     """API for command line clients."""
-    prev_umask: int = os.umask(UMASK)
-    try:
-        set_logging_runtime_defaults()
-        # On CTRL-C and SIGTERM, send signal to all descendant processes to terminate them
-        termination_event: threading.Event = threading.Event()
-        with termination_signal_handler(termination_events=[termination_event]):
-            run_main(argument_parser().parse_args(), sys.argv, termination_event=termination_event)
-    except subprocess.CalledProcessError as e:
-        sys.exit(normalize_called_process_error(e))
-    finally:
-        os.umask(prev_umask)  # restore prior global state
+    with system_exit_hook():
+        prev_umask: int = os.umask(UMASK)
+        try:
+            set_logging_runtime_defaults()
+            # On CTRL-C and SIGTERM, send signal to all descendant processes to terminate them
+            termination_event: threading.Event = threading.Event()
+            with termination_signal_handler(termination_events=[termination_event]):
+                run_main(argument_parser().parse_args(), sys.argv, termination_event=termination_event)
+        except subprocess.CalledProcessError as e:
+            sys.exit(normalize_called_process_error(e))
+        finally:
+            os.umask(prev_umask)  # restore prior global state
 
 
 def run_main(
@@ -339,10 +341,10 @@ class Job:
                     log_params=log_params, args=args, log=log, logger_name_suffix=logger_name_suffix
                 )
                 log.info("%s", f"Log file is: {log_params.log_file}")
-            except BaseException as e:
+            except (SystemExit, subprocess.CalledProcessError) as e:
                 simple_log: Logger = get_simple_logger(PROG_NAME, logger_name_suffix=logger_name_suffix)
                 try:
-                    simple_log.error("Log init: %s", e, exc_info=not isinstance(e, SystemExit))
+                    simple_log.critical("Log init: %s", e, exc_info=not isinstance(e, SystemExit))
                 finally:
                     reset_logger(simple_log)
                 raise

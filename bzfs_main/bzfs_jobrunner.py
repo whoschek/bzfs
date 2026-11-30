@@ -50,9 +50,6 @@ import sys
 import threading
 import time
 import uuid
-from ast import (
-    literal_eval,
-)
 from collections.abc import (
     Iterable,
     Mapping,
@@ -67,7 +64,6 @@ from subprocess import (
 from typing import (
     Any,
     Final,
-    NoReturn,
     TypeVar,
     Union,
     final,
@@ -109,9 +105,11 @@ from bzfs_main.util.utils import (
     POSIX_END_OF_OPTIONS_MARKER,
     UMASK,
     UNIX_TIME_INFINITY_SECS,
+    CustomArgumentParser,
     JobStats,
     Subprocesses,
     TaskTiming,
+    die,
     dry,
     format_dict,
     format_obj,
@@ -119,9 +117,11 @@ from bzfs_main.util.utils import (
     human_readable_duration,
     percent,
     shuffle_dict,
+    system_exit_hook,
     terminate_process_subtree,
     termination_signal_handler,
     validate_dataset_name,
+    validate_literal_eval,
 )
 from bzfs_main.util.utils import PROG_NAME as BZFS_PROG_NAME
 
@@ -142,7 +142,7 @@ _MonitorPlan = dict[str, dict[str, dict[str, MonitorAlertSettings]]]  # type ali
 def argument_parser() -> argparse.ArgumentParser:
     """Returns the CLI parser used by bzfs_jobrunner."""
     # fmt: off
-    parser = argparse.ArgumentParser(
+    parser = CustomArgumentParser(
         prog=PROG_NAME,
         allow_abbrev=False,
         formatter_class=argparse.RawTextHelpFormatter,
@@ -515,15 +515,16 @@ This is harmless because that extra process exits immediately with a message lik
 #############################################################################
 def main() -> None:
     """API for command line clients."""
-    prev_umask: int = os.umask(UMASK)
-    try:
-        set_logging_runtime_defaults()
-        # On CTRL-C and SIGTERM, send signal to all descendant processes to terminate them
-        termination_event: threading.Event = threading.Event()
-        with termination_signal_handler(termination_events=[termination_event]):
-            Job(log=None, termination_event=termination_event).run_main(sys_argv=sys.argv)
-    finally:
-        os.umask(prev_umask)  # restore prior global state
+    with system_exit_hook():
+        prev_umask: int = os.umask(UMASK)
+        try:
+            set_logging_runtime_defaults()
+            # On CTRL-C and SIGTERM, send signal to all descendant processes to terminate them
+            termination_event: threading.Event = threading.Event()
+            with termination_signal_handler(termination_events=[termination_event]):
+                Job(log=None, termination_event=termination_event).run_main(sys_argv=sys.argv)
+        finally:
+            os.umask(prev_umask)  # restore prior global state
 
 
 #############################################################################
@@ -562,18 +563,40 @@ class Job:
     def run_main(self, sys_argv: list[str]) -> None:
         """API for Python clients; visible for testing; may become a public API eventually."""
         try:
-            self._run_main(sys_argv)
+            self.first_exception = None
+            self.worst_exception = None
+            log: Logger = self.log
+            log.info("CLI arguments: %s", " ".join(sys_argv))
+            nsp = argparse.Namespace(no_argument_file=True)  # disable --root-dataset-pairs='+file' opt in DatasetPairsAction
+            args, unknown_args = argument_parser().parse_known_args(sys_argv[1:], nsp)  # forward all unknown args to `bzfs`
+            try:
+                subjobs, max_workers, worker_timeout_seconds, repeat_if_took_more_than_nanos = self._prepare_jobs(
+                    args, unknown_args
+                )
+            except SystemExit as e:
+                self.log.critical("%s", e)
+                raise
+            while True:
+                start_time_nanos = time.monotonic_ns()
+                self.first_exception = None
+                self.worst_exception = None
+                self.run_subjobs(subjobs, max_workers, worker_timeout_seconds, args.work_period_seconds, args.jitter)
+                ex = self.worst_exception
+                if isinstance(ex, int):
+                    assert ex != 0
+                    sys.exit(ex)
+                assert ex is None, ex
+                if time.monotonic_ns() - start_time_nanos <= repeat_if_took_more_than_nanos:
+                    break
+            log.info("Succeeded. Bye!")
         finally:
             if self.log_was_None:  # reset Logger unless it's a Logger outside of our control
                 reset_logger(self.log)
 
-    def _run_main(self, sys_argv: list[str]) -> None:
-        self.first_exception = None
-        self.worst_exception = None
+    def _prepare_jobs(
+        self, args: argparse.Namespace, unknown_args: list[str]
+    ) -> tuple[dict[str, list[str]], int, float | None, int]:
         log: Logger = self.log
-        log.info("CLI arguments: %s", " ".join(sys_argv))
-        nsp = argparse.Namespace(no_argument_file=True)  # disable --root-dataset-pairs='+file' option in DatasetPairsAction
-        args, unknown_args = argument_parser().parse_known_args(sys_argv[1:], nsp)  # forward all unknown args to `bzfs`
         log.setLevel(args.jobrunner_log_level)
         self.jobrunner_dryrun = args.jobrunner_dryrun
         self.spawn_process_per_job = args.spawn_process_per_job
@@ -581,10 +604,18 @@ class Job:
         assert len(args.root_dataset_pairs) > 0
         for src_dataset, _ in args.root_dataset_pairs:
             validate_dataset_name(src_dataset, "--root-dataset-pairs source")
-        src_snapshot_plan = self.validate_snapshot_plan(literal_eval(args.src_snapshot_plan), "--src-snapshot-plan")
-        src_bookmark_plan = self.validate_snapshot_plan(literal_eval(args.src_bookmark_plan), "--src-bookmark-plan")
-        dst_snapshot_plan = self.validate_snapshot_plan(literal_eval(args.dst_snapshot_plan), "--dst-snapshot-plan")
-        monitor_snapshot_plan = self.validate_monitor_snapshot_plan(literal_eval(args.monitor_snapshot_plan))
+        src_snapshot_plan = self.validate_snapshot_plan(
+            validate_literal_eval(args.src_snapshot_plan, dict, "--src-snapshot-plan:", fn=die), "--src-snapshot-plan"
+        )
+        src_bookmark_plan = self.validate_snapshot_plan(
+            validate_literal_eval(args.src_bookmark_plan, dict, "--src-bookmark-plan:", fn=die), "--src-bookmark-plan"
+        )
+        dst_snapshot_plan = self.validate_snapshot_plan(
+            validate_literal_eval(args.dst_snapshot_plan, dict, "--dst-snapshot-plan:", fn=die), "--dst-snapshot-plan"
+        )
+        monitor_snapshot_plan = self.validate_monitor_snapshot_plan(
+            validate_literal_eval(args.monitor_snapshot_plan, dict, "--monitor-snapshot-plan:", fn=die)
+        )
         localhostname: str = args.localhost if args.localhost else socket.gethostname()
         self.validate_host_name(localhostname, "--localhost")
         log.debug("localhostname: %s", localhostname)
@@ -597,16 +628,22 @@ class Job:
             retain_src_hosts: set[str] = set(args.src_host)
             self.validate_is_subset(retain_src_hosts, src_hosts, "--src-host", "--src-hosts")
             src_hosts = [host for host in src_hosts if host in retain_src_hosts]
-        dst_hosts: dict[str, list[str]] = self.validate_dst_hosts(literal_eval(args.dst_hosts))
+        dst_hosts: dict[str, list[str]] = self.validate_dst_hosts(
+            validate_literal_eval(args.dst_hosts, dict, "--dst-hosts:", fn=die)
+        )
         nb_dst_hosts: int = len(dst_hosts)
         if args.dst_host is not None:  # retain only the dst hosts that are also contained in args.dst_host
             assert isinstance(args.dst_host, list)
             retain_dst_hosts: set[str] = set(args.dst_host)
             self.validate_is_subset(retain_dst_hosts, dst_hosts.keys(), "--dst-host", "--dst-hosts.keys")
             dst_hosts = {dst_host: lst for dst_host, lst in dst_hosts.items() if dst_host in retain_dst_hosts}
-        retain_dst_targets: dict[str, list[str]] = self.validate_dst_hosts(literal_eval(args.retain_dst_targets))
+        retain_dst_targets: dict[str, list[str]] = self.validate_dst_hosts(
+            validate_literal_eval(args.retain_dst_targets, dict, "--retain-dst-targets:", fn=die)
+        )
         self.validate_is_subset(dst_hosts.keys(), retain_dst_targets.keys(), "--dst-hosts.keys", "--retain-dst-targets.keys")
-        dst_root_datasets: dict[str, str] = self.validate_dst_root_datasets(literal_eval(args.dst_root_datasets))
+        dst_root_datasets: dict[str, str] = self.validate_dst_root_datasets(
+            validate_literal_eval(args.dst_root_datasets, dict, "--dst-root-datasets:", fn=die)
+        )
         self.validate_is_subset(
             dst_root_datasets.keys(), retain_dst_targets.keys(), "--dst-root-dataset.keys", "--retain-dst-targets.keys"
         )
@@ -617,7 +654,7 @@ class Job:
             if SRC_MAGIC_SUBSTITUTION_TOKEN not in (root_dataset := dst_root_datasets[dst_host])
         }
         if len(src_hosts) > 1 and len(bad_root_datasets) > 0:
-            self.die(
+            die(
                 "Cowardly refusing to proceed as multiple source hosts must not be configured to write to the same "
                 "destination dataset. "
                 f"Problematic subset of --dst-root-datasets: {bad_root_datasets} for src_hosts: {sorted(src_hosts)}"
@@ -628,7 +665,7 @@ class Job:
             if root_dataset and SRC_MAGIC_SUBSTITUTION_TOKEN not in root_dataset
         }
         if len(basis_src_hosts) > 1 and len(bad_root_datasets) > 0:
-            self.die(
+            die(
                 "Cowardly refusing to proceed as multiple source hosts are defined in the configuration, but "
                 f"not all non-empty root datasets in --dst-root-datasets contain the '{SRC_MAGIC_SUBSTITUTION_TOKEN}' "
                 "substitution token to prevent collisions on writing destination datasets. "
@@ -647,7 +684,7 @@ class Job:
         job_run: str = _sanitize(args.job_run) if args.job_run else uuid.uuid1().hex
         workers, workers_is_percent = args.workers
         max_workers: int = max(1, round((os.cpu_count() or 1) * workers / 100.0) if workers_is_percent else round(workers))
-        worker_timeout_seconds: int = args.worker_timeout_seconds
+        worker_timeout_seconds: float | None = args.worker_timeout_seconds
         repeat_if_took_more_than_nanos: int = int(args.repeat_if_took_more_than_seconds * 1_000_000_000)
         username: str = pwd.getpwuid(os.getuid()).pw_name
         assert username
@@ -828,7 +865,7 @@ class Job:
                     for prefix in ("src_snapshot_", "dst_snapshot_", ""):
                         latest_dict.pop(f"{prefix}cycles", None)
                     oldest_dict = latest_dict.copy()
-                    oldest_dict["cycles"] = int(alertdict.get(f"{cycles_prefix}cycles", cycles))
+                    oldest_dict["cycles"] = alertdict.get(f"{cycles_prefix}cycles", cycles)
                     latest_dict.pop("oldest_skip_holds", None)
                     return {"latest": latest_dict, "oldest": oldest_dict}
 
@@ -882,19 +919,7 @@ class Job:
         msg += f"{len(dst_hosts)}/{nb_dst_hosts} dst hosts: {list(dst_hosts.keys())}"
         log.info("%s", dry(msg, is_dry_run=self.jobrunner_dryrun))
         log.log(LOG_TRACE, "subjobs: \n%s", _pretty_print_formatter(subjobs))
-        while True:
-            start_time_nanos = time.monotonic_ns()
-            self.first_exception = None
-            self.worst_exception = None
-            self.run_subjobs(subjobs, max_workers, worker_timeout_seconds, args.work_period_seconds, args.jitter)
-            ex = self.worst_exception
-            if isinstance(ex, int):
-                assert ex != 0
-                sys.exit(ex)
-            assert ex is None, ex
-            if time.monotonic_ns() - start_time_nanos <= repeat_if_took_more_than_nanos:
-                break
-        log.info("Succeeded. Bye!")
+        return subjobs, max_workers, worker_timeout_seconds, repeat_if_took_more_than_nanos
 
     def replication_opts(
         self,
@@ -953,14 +978,16 @@ class Job:
         unknown_local_dst_pools = {pool for pool in unknown_dst_pools if pool.startswith("-:")}
         if len(unknown_local_dst_pools) > 0:  # `zpool list` if local
             existing_pools = {pool[len("-:") :] for pool in unknown_local_dst_pools}
+            if shutil.which("zpool") is None:
+                die("Cannot find 'zpool' in PATH")
             cmd = "zpool version".split(" ")  # ensure `zpool` CLI works and returns exit code zero
             sp = subprocess.run(cmd, stdin=DEVNULL, stdout=PIPE, stderr=PIPE, text=True, timeout=timeout_secs, check=False)
             if sp.returncode != 0:
-                self.die(f"Unexpected error {sp.returncode} on checking for existing local dst zpools: {sp.stderr.strip()}")
+                die(f"Unexpected error {sp.returncode} on checking for existing local dst zpools: {sp.stderr.strip()}")
             cmd = "zpool list -Hp -o name".split(" ") + sorted(existing_pools)  # don't wake up drives of unrelated pools
             sp = subprocess.run(cmd, stdin=DEVNULL, stdout=PIPE, stderr=PIPE, text=True, timeout=timeout_secs, check=False)
             if sp.returncode not in (0, 1):  # missing pools can yield either status
-                self.die(f"Unexpected error {sp.returncode} on checking for existing local dst pools: {sp.stderr.strip()}")
+                die(f"Unexpected error {sp.returncode} on checking for existing local dst pools: {sp.stderr.strip()}")
             # A pool exported between lookup and property retrieval can yield "-" instead of its name.
             listed_pools: set[str] = set(sp.stdout.splitlines()).difference({"-"})
             assert existing_pools.issuperset(listed_pools)
@@ -1086,7 +1113,7 @@ class Job:
             else:
                 returncode = self.run_worker_job_in_current_thread(cmd, timeout_secs)
         except BaseException as e:
-            log.error("Worker job failed with unexpected exception: %s for command: %s", e, cmd_str)
+            log.critical("Worker job failed with unexpected exception: %s for command: %s", e, cmd_str)
             raise
         else:
             elapsed_human: str = human_readable_duration(time.monotonic_ns() - start_time_nanos)
@@ -1118,7 +1145,7 @@ class Job:
             assert e.code is None or isinstance(e.code, int)
             return e.code
         except BaseException:
-            log.exception("Worker job failed with unexpected exception for command: %s", " ".join(cmd))
+            log.critical("Worker job failed with unexpected exception for command: %s", " ".join(cmd), exc_info=True)
             return DIE_STATUS
 
     def _bzfs_run_main(self, cmd: list[str]) -> None:
@@ -1223,18 +1250,21 @@ class Job:
                     self.validate_type(alert_dict, dict, f"{context} org/target/alert_dict")
                     for key, value in alert_dict.items():
                         self.validate_non_empty_string(key, f"{context} org/target/alert_dict/key")
-                        self.validate_type(value, Union[str, int], f"{context} org/target/alert_dict/value")
+                        if key in ("src_snapshot_cycles", "dst_snapshot_cycles"):
+                            self.validate_non_negative_int(value, f"{context}: {org}/{target}/{period_unit}/{key}")
+                        else:
+                            self.validate_type(value, Union[str, int, bool], f"{context} org/target/alert_dict/value")
         return monitor_snapshot_plan
 
     def validate_is_subset(self, x: Iterable[str], y: Iterable[str], x_name: str, y_name: str) -> None:
         """Raises error if ``x`` contains an item not present in ``y``."""
         if isinstance(x, str) or not isinstance(x, Iterable):
-            self.die(f"{x_name} must be an Iterable")
+            die(f"{x_name} must be an Iterable")
         if isinstance(y, str) or not isinstance(y, Iterable):
-            self.die(f"{y_name} must be an Iterable")
+            die(f"{y_name} must be an Iterable")
         if not set(x).issubset(set(y)):
             diff = sorted(set(x).difference(set(y)))
-            self.die(f"{x_name} must be a subset of {y_name}. diff: {diff}, {x_name}: {sorted(x)}, {y_name}: {sorted(y)}")
+            die(f"{x_name} must be a subset of {y_name}. diff: {diff}, {x_name}: {sorted(x)}, {y_name}: {sorted(y)}")
 
     def validate_host_name(self, hostname: str, context: str) -> None:
         """Checks host name string."""
@@ -1245,30 +1275,21 @@ class Job:
         """Checks that ``value`` is a non-empty string."""
         self.validate_type(value, str, name)
         if not value:
-            self.die(f"{name} must not be empty!")
+            die(f"{name} must not be empty!")
 
-    def validate_non_negative_int(self, value: int, name: str) -> None:
+    def validate_non_negative_int(self, value: object, name: str) -> None:
         """Checks ``value`` is an int >= 0."""
-        self.validate_type(value, int, name)
-        if value < 0:
-            self.die(f"{name} must be a non-negative integer: {value}")
+        if type(value) is not int or value < 0:
+            die(f"{name} must be a non-negative integer: {value!r}")
 
     def validate_true(self, expr: object, msg: str) -> None:
         """Raises error if ``expr`` evaluates to ``False``."""
         if not bool(expr):
-            self.die(msg)
+            die(msg)
 
     def validate_type(self, value: Any, expected_type: Any, name: str) -> None:
         """Checks ``value`` is instance of ``expected_type`` or union thereof."""
-        if hasattr(expected_type, "__origin__") and expected_type.__origin__ is Union:  # for compat with python < 3.10
-            union_types = expected_type.__args__
-            for t in union_types:
-                if isinstance(value, t):
-                    return
-            type_msg: str = " or ".join([t.__name__ for t in union_types])
-            self.die(f"{name} must be of type {type_msg} but got {type(value).__name__}: {value}")
-        elif not isinstance(value, expected_type):
-            self.die(f"{name} must be of type {expected_type.__name__} but got {type(value).__name__}: {value}")
+        utils.validate_type(value, expected_type, name, fn=die)
 
     def parse_src_hosts_from_cli_or_stdin(self, raw_src_hosts: str | None) -> list[str]:
         """Resolve --src-hosts from CLI or stdin with robust TTY/empty handling."""
@@ -1279,24 +1300,19 @@ class Job:
             except Exception:
                 is_tty = False
             if is_tty:
-                self.die("Missing --src-hosts and stdin is a TTY. Provide --src-hosts or pipe the list on stdin.")
+                die("Missing --src-hosts and stdin is a TTY. Provide --src-hosts or pipe the list on stdin.")
             stdin_text: str = sys.stdin.read()
             if not stdin_text.strip():  # avoid literal_eval("") SyntaxError and provide a clear message
-                self.die("Missing --src-hosts and stdin is empty. Provide --src-hosts or pipe a list on stdin.")
+                die("Missing --src-hosts and stdin is empty. Provide --src-hosts or pipe a list on stdin.")
             raw_src_hosts = stdin_text
         try:
-            value = literal_eval(raw_src_hosts)
+            value: list[str] = validate_literal_eval(raw_src_hosts, list, "--src-hosts:", fn=die)
         except Exception as e:
-            self.die(f"Invalid --src-hosts format: {e} for input: {raw_src_hosts}")
+            die(f"Invalid --src-hosts format: {e} for input: {raw_src_hosts}")
         if not isinstance(value, list):
             example: str = format_obj(["hostname1", "hostname2"])
-            self.die(f"Invalid --src-hosts: expected a Python list literal, e.g. {example} but got: {format_obj(value)}")
+            die(f"Invalid --src-hosts: expected a Python list literal, e.g. {example} but got: {format_obj(value)}")
         return value
-
-    def die(self, msg: str) -> NoReturn:
-        """Log ``msg`` and exit the program."""
-        self.log.error("%s", msg)
-        utils.die(msg)
 
     def get_localhost_ips(self) -> set[str]:
         """Returns all network addresses of the local host, i.e. all configured addresses on all network interfaces, without
@@ -1318,9 +1334,9 @@ class Job:
             return ()
         command = {"Linux": "prlimit", "FreeBSD": "limits"}.get(platform.system())
         if command is None or not (command_path := shutil.which(command, path=os.defpath)):
-            self.die("--job-process-rlimit requires Linux with prlimit or FreeBSD with limits in a system directory.")
+            die("--job-process-rlimit requires Linux with `prlimit` CLI or FreeBSD with `limits` CLI in a system directory.")
         if command == "limits" and "=" in sys.executable:
-            self.die(  # limits(1) treats the command_path as an environment assignment
+            die(  # limits(1) treats the command_path as an environment assignment
                 f"--job-process-rlimit on FreeBSD requires a Python executable path without '='. Got {sys.executable!r}"
             )
         args: list[str] = []
