@@ -1111,15 +1111,14 @@ def _fix_send_recv_opts(
     aliases: dict[str, str] = {}
     for spec, short in long_opts.items():
         assert spec.startswith("--")
-        requires_arg: bool = spec.endswith("=")
-        name: str = spec.removesuffix("=")
         long_specs.append(spec[2:])
         if short is not None:
             assert short.startswith("-") and len(short) >= 2 and not short.startswith("--")
+            requires_arg: bool = spec.endswith("=")
             short_opts += short[1:] + (":" if requires_arg else "")
-            aliases[short] = name
+            aliases[short] = spec.removesuffix("=")
     excluded_opts: set[str] = set(exclude_long_opts)
-    excluded_opts.update(aliases.get("-" + short, "-" + short) for short in exclude_short_opts)
+    excluded_opts.update(aliases.get("-" + short, "-" + short) for short in exclude_short_opts)  # union
 
     try:
         parsed_opts, operands = getopt.getopt(opts, short_opts, long_specs)  # do the real work

@@ -516,7 +516,7 @@ jobs:
         if: ${{ github.event.inputs.num_runs == '1' || github.event.inputs.num_runs == '' }}
         uses: $/.github/actions/coverage-upload
 
-  test_almalinux_10_zfs_2_4_hpnssh: # currently uses almalinux-10.2, zfs-2.4.4, python-3.12
+  test_almalinux_10_zfs_2_4_hpnssh: # currently uses almalinux-10.3, zfs-2.4.4, python-3.12
     needs: create_iteration_test_matrix
     if: github.event_name == 'pull_request' || github.event.schedule == '5 8 * * *' || inputs.is_external_call || github.event.inputs.run_all_jobs == 'true' || github.event.inputs.job_name == 'test_almalinux_10_zfs_2_4_hpnssh' || contains(github.event.inputs.job_names, 'test_almalinux_10_zfs_2_4_hpnssh')
     runs-on: ubuntu-24.04
@@ -539,7 +539,7 @@ jobs:
         if: ${{ github.event.inputs.num_runs == '1' || github.event.inputs.num_runs == '' }}
         uses: $/.github/actions/coverage-upload
 
-  test_almalinux_10_zfs_2_3: # currently uses almalinux-10.2, zfs-2.3.9, python-3.12
+  test_almalinux_10_zfs_2_3: # currently uses almalinux-10.3, zfs-2.3.9, python-3.12
     needs: create_iteration_test_matrix
     if: github.event_name == 'pull_request' || github.event.schedule == '5 8 * * *' || inputs.is_external_call || github.event.inputs.run_all_jobs == 'true' || github.event.inputs.job_name == 'test_almalinux_10_zfs_2_3' || contains(github.event.inputs.job_names, 'test_almalinux_10_zfs_2_3')
     runs-on: ubuntu-24.04
@@ -562,7 +562,7 @@ jobs:
         if: ${{ github.event.inputs.num_runs == '1' || github.event.inputs.num_runs == '' }}
         uses: $/.github/actions/coverage-upload
 
-  test_almalinux_9_zfs_2_2: # currently uses almalinux-9.8, zfs-2.2.11, python-3.9
+  test_almalinux_9_zfs_2_2: # currently uses almalinux-9.9, zfs-2.2.12, python-3.9
     needs: create_iteration_test_matrix
     if: github.event_name == 'pull_request' || github.event.schedule == '5 8 * * *' || inputs.is_external_call || github.event.inputs.run_all_jobs == 'true' || github.event.inputs.job_name == 'test_almalinux_9_zfs_2_2' || contains(github.event.inputs.job_names, 'test_almalinux_9_zfs_2_2')
     runs-on: ubuntu-24.04
@@ -585,7 +585,7 @@ jobs:
         if: ${{ github.event.inputs.num_runs == '1' || github.event.inputs.num_runs == '' }}
         uses: $/.github/actions/coverage-upload
 
-  test_almalinux_9_zfs_2_2_hpnssh: # currently uses almalinux-9.8, zfs-2.2.11, python-3.9
+  test_almalinux_9_zfs_2_2_hpnssh: # currently uses almalinux-9.9, zfs-2.2.12, python-3.9
     needs: create_iteration_test_matrix
     if: github.event_name == 'pull_request' || github.event.schedule == '5 8 * * *' || inputs.is_external_call || github.event.inputs.run_all_jobs == 'true' || github.event.inputs.job_name == 'test_almalinux_9_zfs_2_2_hpnssh' || contains(github.event.inputs.job_names, 'test_almalinux_9_zfs_2_2_hpnssh')
     runs-on: ubuntu-24.04

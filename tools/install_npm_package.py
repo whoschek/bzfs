@@ -112,6 +112,7 @@ def main() -> None:
             else:
                 archive.extractall(tmp_target_dir)  # noqa: S202  # Python < 3.12 lacks filters
 
+        # atomic rename to final installation dir
         (tmp_target_dir / done_marker.name).touch()
         tarball.unlink()
         if target_dir.exists():

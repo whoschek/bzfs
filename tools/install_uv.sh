@@ -25,18 +25,17 @@ set -eo pipefail
 script_dir="$(dirname "$(realpath "$0")")"
 repo_root="$(dirname "$script_dir")"
 uv_version="$(sed -n 's/^[[:blank:]]*requires[[:blank:]]*=[[:blank:]]*\["uv_build==\([0-9][0-9.]*\)".*$/\1/p' "$repo_root/pyproject.toml")"
-if [[ ! "$uv_version" =~ ^[0-9]+[.][0-9]+[.][0-9]+$ ]]; then
+if [[ ! "$uv_version" =~ ^[0-9]+[.][0-9]+[.][0-9]+$ ]]; then # example: '0.13.10'
     echo "ERROR: expected exactly one uv_build==X.Y.Z pin in pyproject.toml." >&2
     exit 1
 fi
 uv_install_url="https://astral.sh/uv/${uv_version}/install.sh"
 expected_sha256="$(sed -n 's/^[[:blank:]]*uv-install-script-sha256[[:blank:]]*=[[:blank:]]*"\([0-9a-f][0-9a-f]*\)".*$/\1/p' "$repo_root/pyproject.toml")"
-if [[ ! "$expected_sha256" =~ ^[0-9a-f]{64}$ ]]; then
+if [[ ! "$expected_sha256" =~ ^[0-9a-f]{64}$ ]]; then # eg '51781aafe6950cc659f79873e1bdca55fbb9da6e0ef650bf98093a0f0aaaf453'
     echo "ERROR: expected exactly one uv-install-script-sha256 hash in pyproject.toml." >&2
     exit 1
 fi
-UV_INSTALL_DIR="${UV_INSTALL_DIR:-$repo_root/.venv/bin}"
-export UV_INSTALL_DIR
+export UV_INSTALL_DIR="${UV_INSTALL_DIR:-$repo_root/.venv/bin}"
 export UV_NO_MODIFY_PATH="${UV_NO_MODIFY_PATH:-1}"
 
 sha256_file() {

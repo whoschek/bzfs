@@ -61,7 +61,7 @@ def main() -> None:
 
     url = f"{_DOWNLOAD_URL}/v{_VERSION}/shellcheck-v{_VERSION}.{platform_id}.tar.gz"
     cmd = [sys.executable, str(repo / "tools" / "install_npm_package.py"), package, _VERSION, url, _SHA256[platform_id]]
-    subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL)
+    subprocess.run(cmd, check=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
     if not binary.is_file():
         raise SystemExit(f"ERROR: Missing {binary}")
 
