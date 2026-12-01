@@ -1,6 +1,6 @@
 # Changelog
 
-## [1.27.0] - Not yet released
+## [1.27.0] - December 1, 2026
 
 This release hardens command-line validation and makes dataset selection and cleanup safer. Recursive operations skip
 the entire subtree of an excluded dataset, and `bzfs` stops before deleting empty destination datasets if `zfs list`
@@ -31,8 +31,10 @@ fails.
 - [bzfs] fix: FreeBSD: add workaround to prevent deadlock due to spurious mbuffer startup race on FreeBSD's
   bidirectional stderr pipe (cont'd).
 - [bzfs] perf: Skip property value reads for `--zfs-recv-x-*`.
-- [bzfs] Also run nightly tests on python-3.16-dev.
+- [bzfs] Also run nightly CI tests on python-3.16-dev.
+- [bzfs] Also run nightly CI tests on zfs-2.2.12.
 - [dev] Cut down the number of optional development dependencies.
+- For the full list of changes, see https://github.com/whoschek/bzfs/compare/v1.26.0...v1.27.0
 
 ## [1.26.1] - November 4, 2026
 
