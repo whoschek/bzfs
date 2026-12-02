@@ -38,24 +38,11 @@ fi
 export UV_INSTALL_DIR="${UV_INSTALL_DIR:-$repo_root/.venv/bin}"
 export UV_NO_MODIFY_PATH="${UV_NO_MODIFY_PATH:-1}"
 
-sha256_file() {
-    local path="$1"
-    if command -v sha256sum > /dev/null 2>&1; then
-        sha256sum "$path" | sed 's/[[:blank:]].*//'
-    elif command -v shasum > /dev/null 2>&1; then
-        shasum -a 256 "$path" | sed 's/[[:blank:]].*//'
-    elif command -v sha256 > /dev/null 2>&1; then
-        sha256 -q "$path"
-    else
-        echo "ERROR: neither sha256sum nor shasum nor sha256 is available for uv installer verification." >&2
-        return 1
-    fi
-}
-
 uv_install_script="$(mktemp)"
 trap 'rm -f "$uv_install_script"' EXIT
 curl -fsSL --retry 999 --retry-delay 5 --retry-max-time 60 --retry-all-errors --output "$uv_install_script" "$uv_install_url"
-actual_sha256="$(sha256_file "$uv_install_script")"
+# actual_sha256="$(sha256sum "$uv_install_script" | sed 's/[[:blank:]].*//')"
+actual_sha256="$(python3 -c 'import hashlib, sys; print(hashlib.sha256(sys.stdin.buffer.read()).hexdigest())' < "$uv_install_script")"
 if [[ "$actual_sha256" != "$expected_sha256" ]]; then
     echo "ERROR: sha256 mismatch for uv ${uv_install_script}: ${actual_sha256} != ${expected_sha256}" >&2
     exit 1
