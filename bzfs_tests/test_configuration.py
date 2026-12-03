@@ -1111,7 +1111,7 @@ class TestAdditionalHelpers(AbstractTestCase):
             self.assertIn("-p", cmd)
             self.assertIn("2222", cmd)
             self.assertIn("-S", cmd)
-            self.assertEqual("user@host", cmd[-1])
+            self.assertEqual(("--", "user@host"), cmd[-2:])
             self.assertIsNotNone(socket_path)
 
             r.reuse_ssh_connection = False

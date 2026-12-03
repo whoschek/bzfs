@@ -87,6 +87,7 @@ from bzfs_main.util.retry import (
 from bzfs_main.util.utils import (
     DIR_PERMISSIONS,
     FILE_PERMISSIONS,
+    POSIX_END_OF_OPTIONS,
     PROG_NAME,
     SHELL_CHARS,
     UNIX_DOMAIN_SOCKET_PATH_MAX_LENGTH,
@@ -710,7 +711,7 @@ class Remote:
                 # `ssh` will error out later if the max OS Unix domain socket path limit cannot be met reasonably as the
                 # home directory path is too long, typically because the Unix user name is unreasonably long.
             ssh_cmd += ["-S", socket_path]
-        ssh_cmd += [self.ssh_user_host]
+        ssh_cmd += [POSIX_END_OF_OPTIONS, self.ssh_user_host]
         return tuple(ssh_cmd), socket_path
 
     def cache_key(self) -> tuple[str, str, int | None, str | None]:

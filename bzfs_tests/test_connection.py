@@ -473,7 +473,7 @@ class TestSimpleMiniRemote(AbstractTestCase):
             self.assertEqual(f"user@host#2222#{expected_hash}", namespace)
             self.assertEqual(namespace, r.cache_namespace())
             run.assert_called_once_with(
-                ["hpnssh", "-G", *expected_prefix, "-S", "none", "user@host", "exit"],
+                ["hpnssh", "-G", *expected_prefix, "-S", "none", "--", "user@host", "exit"],
                 stdin=subprocess.DEVNULL,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
@@ -483,11 +483,11 @@ class TestSimpleMiniRemote(AbstractTestCase):
             )
             # local_ssh_command includes -S only when socket provided
             cmd_no_sock, socket_path = r.local_ssh_command(socket_file=None)
-            self.assertEqual(tuple([r.params.ssh_program] + expected_prefix + ["user@host"]), cmd_no_sock)
+            self.assertEqual((r.params.ssh_program, *expected_prefix, "--", "user@host"), cmd_no_sock)
             self.assertIsNone(socket_path)
             cmd_with_sock, socket_path = r.local_ssh_command(socket_file="/tmp/sock")
             self.assertEqual(
-                tuple([r.params.ssh_program] + expected_prefix + ["-S", "/tmp/sock", "user@host"]),
+                (r.params.ssh_program, *expected_prefix, "-S", "/tmp/sock", "--", "user@host"),
                 cmd_with_sock,
             )
             self.assertEqual("/tmp/sock", socket_path)
@@ -542,6 +542,17 @@ class TestSimpleMiniRemote(AbstractTestCase):
         with self.assertRaises(ValueError):
             connection.create_simple_miniremote(log=self.log, ssh_user_host="user@h", ssh_program="")
 
+    def test_validate_ssh_destination_components(self) -> None:
+        """Check each component of [user@]host while preserving IPv6 destinations as a single SSH operand."""
+        for destination in ("user@-host", "-user@host", "@host", "user@", "a@b@host"):
+            with self.subTest(destination=destination), self.assertRaises(ValueError):
+                connection.create_simple_miniremote(log=self.log, ssh_user_host=destination)
+        for destination in ("2001:db8::1", "backup-user@2001:db8::1"):
+            with self.subTest(destination=destination):
+                remote = connection.create_simple_miniremote(log=self.log, ssh_user_host=destination)
+                cmd, _ = remote.local_ssh_command(socket_file=None)
+                self.assertEqual(("--", destination), cmd[-2:])
+
     def test_none_log_raises_valueerror(self) -> None:
         with self.assertRaises(ValueError):
             connection.create_simple_miniremote(log=None, ssh_user_host="user@h")  # type: ignore[arg-type]  # Exercise invalid input.
@@ -550,7 +561,7 @@ class TestSimpleMiniRemote(AbstractTestCase):
         r = connection.create_simple_miniremote(log=self.log, ssh_user_host="user@h", reuse_ssh_connection=False)
         # No -S because reuse is False
         self.assertEqual(
-            (tuple([r.params.ssh_program] + list(r.ssh_extra_opts) + ["user@h"]), None),
+            ((r.params.ssh_program, *r.ssh_extra_opts, "--", "user@h"), None),
             r.local_ssh_command("/tmp/s"),
         )
 
@@ -1091,7 +1102,7 @@ class TestRefreshSshConnection(AbstractTestCase):
         mock_run.side_effect = [MagicMock(returncode=1), MagicMock(returncode=0)]
         self.conn.refresh_ssh_connection_if_necessary(self.job)
         args = mock_run.call_args_list[1][0][0]
-        self.assertIn("-oControlPersist=1s", args)
+        self.assertEqual(("ssh", "-M", "-oControlPersist=1s", "--", "host", "exit"), tuple(args))
 
     @patch("bzfs_main.util.connection_lease.ConnectionLease.set_socket_mtime_to_now")
     @patch("bzfs_main.util.utils.Subprocesses.subprocess_run")
@@ -1171,8 +1182,7 @@ class TestRefreshSshConnection(AbstractTestCase):
                 conn.refresh_ssh_connection_if_necessary(self.job)
                 mock_run.assert_called_once()
                 argv = mock_run.call_args[0][0]
-                self.assertIn("-O", argv)
-                self.assertIn("check", argv)
+                self.assertEqual(("-S", lease.socket_path, "-O", "check", "--", "host"), tuple(argv[-6:]))
             finally:
                 conn.shutdown("test")
 
@@ -1351,8 +1361,7 @@ class TestSshExitOnShutdown(AbstractTestCase):
         conn.shutdown("test")
         self.assertTrue(mock_run.called)
         argv = mock_run.call_args[0][0]
-        self.assertIn("-O", argv)
-        self.assertIn("exit", argv)
+        self.assertEqual(("ssh", "-O", "exit", "--", "host"), tuple(argv))
 
     @patch("bzfs_main.util.connection.subprocess.run")
     def test_ssh_exit_on_shutdown_false_skips_exit(self, mock_run: MagicMock) -> None:

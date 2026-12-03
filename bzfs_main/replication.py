@@ -824,7 +824,7 @@ def _prepare_zfs_send_receive(
         if remote.ssh_port:
             cmd += ["-p", str(remote.ssh_port)]
         assert remote.ssh_user_host
-        cmd.append(remote.ssh_user_host)
+        cmd += [POSIX_END_OF_OPTIONS, remote.ssh_user_host]
         return shlex.join(cmd)
 
     if r2r_mode == "push":

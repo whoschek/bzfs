@@ -97,6 +97,7 @@ from bzfs_main.util.retry import (
 )
 from bzfs_main.util.utils import (
     LOG_TRACE,
+    POSIX_END_OF_OPTIONS,
     SHELL_CHARS_AND_SLASH,
     Subprocesses,
     UpdatablePriorityQueue,
@@ -254,7 +255,7 @@ def create_simple_miniremote(
                 ssh_cmd.append("-S")
                 ssh_cmd.append(socket_file)
                 socket_path = socket_file
-            ssh_cmd.append(self.ssh_user_host)
+            ssh_cmd += [POSIX_END_OF_OPTIONS, self.ssh_user_host]
             return tuple(ssh_cmd), socket_path
 
         def cache_namespace(self) -> str:
@@ -269,9 +270,9 @@ def create_simple_miniremote(
 
     def validate_userhost(userhost: str) -> None:
         invalid_chars: str = SHELL_CHARS_AND_SLASH
-        uh: str = userhost.replace("@", "", 1)
-        if (not uh) or userhost.startswith("-") or ".." in userhost or any(c.isspace() or c in invalid_chars for c in uh):
-            raise ValueError(f"Invalid [user@]host: '{userhost}'")
+        for part in userhost.split("@", 1):
+            if (not part) or part.startswith("-") or ".." in part or any(c.isspace() or c in invalid_chars for c in part):
+                raise ValueError(f"Invalid [user@]host: '{userhost}'")
 
     if log is None:
         raise ValueError("log must not be None")
@@ -441,6 +442,15 @@ class Connection:
             sp: Subprocesses = job.subprocesses
             return sp.subprocess_run(cmd, timeout=timeout(job), log=log, **kwargs)
 
+    def _ssh_control_command(self, *control_opts: str) -> tuple[str, ...]:
+        """Insert control options before the destination."""
+        ssh_user_host: str = self.ssh_cmd[-1]
+        assert ssh_user_host
+        ssh_opts = self.ssh_cmd[:-1]
+        if ssh_opts and ssh_opts[-1] == POSIX_END_OF_OPTIONS:
+            ssh_opts = ssh_opts[:-1]
+        return (*ssh_opts, *control_opts, POSIX_END_OF_OPTIONS, ssh_user_host)
+
     def refresh_ssh_connection_if_necessary(self, job: MiniJob) -> None:
         """Maintain or create an ssh master connection for low latency reuse."""
         remote: MiniRemote = self._remote
@@ -462,8 +472,7 @@ class Connection:
             if time.monotonic_ns() < self._last_refresh_time + control_limit_nanos:
                 if socket_path is None or self._is_ssh_control_socket_usable(socket_path):
                     return  # ssh master is alive, reuse its TCP connection (this is the common case and the ultra-fast path)
-            ssh_sock_cmd: list[str] = list(self.ssh_cmd[0:-1])  # omit trailing ssh_user_host
-            ssh_sock_cmd += ["-O", "check", remote.ssh_user_host]
+            ssh_sock_cmd = self._ssh_control_command("-O", "check")
             # extend lifetime of ssh master by $ssh_control_persist_secs via `ssh -O check` if master is still running.
             # `ssh -S /path/to/socket -O check` doesn't talk over the network, hence is still a low latency fast path.
             sp: Subprocesses = job.subprocesses
@@ -480,8 +489,7 @@ class Connection:
                     # Unfortunately, with `ssh -v` (debug mode), the ssh master won't background; instead it stays in the
                     # foreground and blocks until the ControlPersist timer expires (90 secs). To make progress earlier we ...
                     ssh_control_persist_secs = min(1, ssh_control_persist_secs)  # tell ssh block as briefly as possible (1s)
-                ssh_sock_cmd = list(self.ssh_cmd[0:-1])  # omit trailing ssh_user_host
-                ssh_sock_cmd += ["-M", f"-oControlPersist={ssh_control_persist_secs}s", remote.ssh_user_host, "exit"]
+                ssh_sock_cmd = self._ssh_control_command("-M", f"-oControlPersist={ssh_control_persist_secs}s") + ("exit",)
                 log.log(LOG_TRACE, "Executing: %s", list_formatter(ssh_sock_cmd))
                 t = timeout(job)
                 try:
@@ -533,7 +541,7 @@ class Connection:
         """Closes the underlying SSH master connection and releases the corresponding connection lease."""
         if self.ssh_cmd and self._reuse_ssh_connection:
             if self._connection_lease is None:
-                ssh_sock_cmd: tuple[str, ...] = self.ssh_cmd[0:-1] + ("-O", "exit", self.ssh_cmd[-1])
+                ssh_sock_cmd = self._ssh_control_command("-O", "exit")
                 log = self._remote.params.log
                 log.log(LOG_TRACE, f"Executing {msg_prefix}: %s", shlex.join(ssh_sock_cmd))
                 try:

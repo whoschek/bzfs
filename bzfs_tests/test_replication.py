@@ -756,7 +756,7 @@ class TestReplication(AbstractTestCase):
 
         if mode == "push":
             self.assertNotIn("src-host", src_pipe)
-            self.assertIn("dst-host", src_pipe)
+            self.assertIn(" -- dst-host ", src_pipe)
             self.assertLess(src_pipe.index("zfs send"), src_pipe.index("dst-host"))
             self.assertLess(src_pipe.index("dst-host"), src_pipe.rindex("zfs recv"))
             if use_ssh_options:
@@ -769,7 +769,7 @@ class TestReplication(AbstractTestCase):
                 self.assertNotIn("-p 3333", src_pipe)
         else:
             self.assertEqual("pull", mode)
-            self.assertIn("src-host", src_pipe)
+            self.assertIn(" -- src-host ", src_pipe)
             self.assertNotIn("dst-host", src_pipe)
             self.assertLess(src_pipe.index("src-host"), src_pipe.index("zfs send"))
             self.assertLess(src_pipe.index("zfs send"), src_pipe.rindex("zfs recv"))
