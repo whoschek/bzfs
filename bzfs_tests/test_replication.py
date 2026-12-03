@@ -86,7 +86,7 @@ from bzfs_main.util.retry import (
 from bzfs_main.util.utils import (
     DIE_STATUS,
     LOG_DEBUG,
-    POSIX_END_OF_OPTIONS_MARKER,
+    POSIX_END_OF_OPTIONS,
     SynchronizedBool,
     compile_regexes,
     sha256_urlsafe_base64,
@@ -916,7 +916,7 @@ class TestReplication(AbstractTestCase):
         remote = MagicMock(sudo="sudo")
         cmd = _delete_snapshot_cmd(p, remote, "pool/ds@s1,pool/ds@s2")
         self.assertListEqual(
-            ["sudo", "zfs", "destroy", "-f", "-v", "-n", "pool/ds@s1,pool/ds@s2"],
+            ["sudo", "zfs", "destroy", "-f", "-v", "-n", "--", "pool/ds@s1,pool/ds@s2"],
             cmd,
         )
 
@@ -937,7 +937,7 @@ class TestReplication(AbstractTestCase):
                         LOG_DEBUG,
                         is_dry=False,
                         print_stdout=True,
-                        cmd=["zfs", "destroy", "-r", "-v", "-n", dataset],
+                        cmd=["zfs", "destroy", "-r", "-v", "-n", "--", dataset],
                     )
                     for dataset in ("dst/a", sibling, "dst/z")
                 ]
@@ -1062,8 +1062,8 @@ class TestReplication(AbstractTestCase):
         with patch.object(job, "run_ssh_command") as mock_run_ssh_command:
             _create_zfs_filesystem(job, "a/b/c")
         expected = [
-            ["sudo", "zfs", "create", "-p", "-u", "a/b"],
-            ["sudo", "zfs", "create", "-p", "-u", "a/b/c"],
+            ["sudo", "zfs", "create", "-p", "-u", "--", "a/b"],
+            ["sudo", "zfs", "create", "-p", "-u", "--", "a/b/c"],
         ]
         mock_run_ssh_command.assert_has_calls(
             [
@@ -1127,11 +1127,11 @@ class TestReplication(AbstractTestCase):
         properties = ["foo=bar", "baz=qux", "-org.test:single=first\nsecond\t \n", "--org.test:double=value"]
         _zfs_set(job, properties, remote, "pool/ds")
         batched.assert_called_once()
-        self.assertEqual(["sudo", "zfs", "set", POSIX_END_OF_OPTIONS_MARKER, "pool/ds"], batched.call_args[0][2])
+        self.assertEqual(["sudo", "zfs", "set", POSIX_END_OF_OPTIONS, "pool/ds"], batched.call_args[0][2])
         self.assertEqual(properties, batched.call_args[0][3])
         batched.call_args[0][4](properties)
         self.assertEqual(
-            ["sudo", "zfs", "set", POSIX_END_OF_OPTIONS_MARKER] + properties + ["pool/ds"],
+            ["sudo", "zfs", "set", POSIX_END_OF_OPTIONS] + properties + ["pool/ds"],
             job.run_ssh_command.call_args.kwargs["cmd"],
         )
 
@@ -1214,7 +1214,7 @@ class TestReplication(AbstractTestCase):
                             expected_reads += ["compression,recordsize"] + list(props)[2:-1]
                         self.assertEqual(expected_reads, reads)
                         for entry in job.run_ssh_command.call_args_list:
-                            self.assertEqual(POSIX_END_OF_OPTIONS_MARKER, entry.kwargs["cmd"][-3])
+                            self.assertEqual(POSIX_END_OF_OPTIONS, entry.kwargs["cmd"][-3])
                             self.assertEqual("local", entry.kwargs["cmd"][-4])
                         job.run_ssh_command.reset_mock()
                         self.assertEqual(expected, _add_recv_property_options(job, full_send, recv_opts, "pool/src", cache))

@@ -173,6 +173,7 @@ from bzfs_main.util.utils import (
     DONT_SKIP_DATASET,
     LOG_DEBUG,
     LOG_TRACE,
+    POSIX_END_OF_OPTIONS,
     PROG_NAME,
     SHELL_CHARS_AND_SLASH,
     UMASK,
@@ -773,7 +774,9 @@ class Job:
         props: str = "volblocksize,recordsize,written,name"
         props = "snapshots_changed," + props if is_caching else props
         cmd: list[str] = p.split_args(
-            f"{p.zfs_program} list -t filesystem,volume -s name -Hp -o {props} {p.recursive_flag}", src.root_dataset
+            f"{p.zfs_program} list -t filesystem,volume -s name -Hp -o {props} {p.recursive_flag}",
+            POSIX_END_OF_OPTIONS,
+            src.root_dataset,
         )
         for line in (self.try_ssh_command_with_retries(src, LOG_DEBUG, cmd=cmd) or "").splitlines():
             cols: list[str] = line.split("\t")
@@ -803,7 +806,9 @@ class Job:
         props: str = "name"
         props = "snapshots_changed," + props if is_caching else props
         cmd: list[str] = p.split_args(
-            f"{p.zfs_program} list -t filesystem,volume -s name -Hp -o {props} {p.recursive_flag}", dst.root_dataset
+            f"{p.zfs_program} list -t filesystem,volume -s name -Hp -o {props} {p.recursive_flag}",
+            POSIX_END_OF_OPTIONS,
+            dst.root_dataset,
         )
         basis_dst_datasets: list[str] = []
         basis_dst_datasets_str: str | None = self.try_ssh_command_with_retries(dst, LOG_TRACE, cmd=cmd)
@@ -861,6 +866,7 @@ class Job:
                 if root_datasets is not None:
                     cmd.append("-r")  # recursive; takes a snapshot of all datasets in the subtree(s)
                     datasets_to_snapshot[label] = root_datasets
+            cmd.append(POSIX_END_OF_OPTIONS)
             commands[label] = cmd
         creation_msg = f"Creating {sum(len(datasets) for datasets in basis_datasets_to_snapshot.values())} snapshots"
         log.info(p.dry("--create-src-snapshots: %s"), f"{creation_msg} within {len(src_datasets)} datasets ...")
@@ -902,10 +908,14 @@ class Job:
                 src_kind: str = kind
                 if not p.delete_dst_snapshots_no_crosscheck:
                     src_kind = "snapshot,bookmark" if are_bookmarks_enabled(p, src) else "snapshot"
-                src_cmd = p.split_args(f"{p.zfs_program} list -t {src_kind} -d 1 -s name -Hp -o guid", src_dataset)
+                src_cmd = p.split_args(
+                    f"{p.zfs_program} list -t {src_kind} -d 1 -s name -Hp -o guid", POSIX_END_OF_OPTIONS, src_dataset
+                )
             else:
                 src_cmd = None
-            dst_cmd = p.split_args(f"{p.zfs_program} list -t {kind} -d 1 -s createtxg -Hp -o {props}", dst_dataset)
+            dst_cmd = p.split_args(
+                f"{p.zfs_program} list -t {kind} -d 1 -s createtxg -Hp -o {props}", POSIX_END_OF_OPTIONS, dst_dataset
+            )
             self.maybe_inject_delete(dst, dataset=dst_dataset, delete_trigger="zfs_list_delete_dst_snapshots")
             src_snaps_with_guids, dst_snaps_with_guids_str = run_in_parallel(  # list src+dst snapshots in parallel
                 lambda: set(self.run_ssh_command(src, LOG_TRACE, cmd=src_cmd).splitlines() if src_cmd else []),
@@ -1088,7 +1098,7 @@ class Job:
         dst_datasets_having_snapshots: set[str] = set()
         with_bookmarks: bool = p.delete_empty_dst_datasets_if_no_bookmarks_and_no_snapshots and are_bookmarks_enabled(p, dst)
         btype: str = "bookmark,snapshot" if with_bookmarks else "snapshot"
-        cmd: list[str] = p.split_args(f"{p.zfs_program} list -t {btype} -d 1 -S name -Hp -o name")
+        cmd: list[str] = p.split_args(f"{p.zfs_program} list -t {btype} -d 1 -S name -Hp -o name", POSIX_END_OF_OPTIONS)
         for snapshots in zfs_list_snapshots_in_parallel(
             self, dst, cmd, sorted(candidate_orphans), ordered=False, exists=False
         ):
@@ -1438,7 +1448,13 @@ class Job:
         counter = self.delete_injection_triggers.get("before")
         if counter and self.decrement_injection_counter(counter, delete_trigger):
             p = self.params
-            cmd = p.split_args(f"{remote.sudo} {p.zfs_program} destroy -r", p.force_unmount, p.force_hard, dataset or "")
+            cmd = p.split_args(
+                f"{remote.sudo} {p.zfs_program} destroy -r",
+                p.force_unmount,
+                p.force_hard,
+                POSIX_END_OF_OPTIONS,
+                dataset or "",
+            )
             self.run_ssh_command(remote, LOG_DEBUG, print_stdout=True, cmd=cmd)
 
     def maybe_inject_params(self, error_trigger: str) -> None:
@@ -1700,7 +1716,9 @@ class Job:
         props: str = "name,createtxg,creation"
         if not no_userrefs:
             props += ",userrefs"
-        cmd = p.split_args(f"{p.zfs_program} list -t snapshot -d 1 -Hp -o {props}")  # sorts by dataset,creation
+        cmd = p.split_args(
+            f"{p.zfs_program} list -t snapshot -d 1 -Hp -o {props}", POSIX_END_OF_OPTIONS
+        )  # sorts by dataset,creation
         datasets_with_snapshots: set[str] = set()
         interner: SortedInterner[str] = SortedInterner(sorted_datasets)  # reduces memory footprint
         for lines in zfs_list_snapshots_in_parallel(self, remote, cmd, sorted_datasets, ordered=False):

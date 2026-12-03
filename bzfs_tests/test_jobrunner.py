@@ -675,7 +675,7 @@ class TestSkipDatasetsWithNonExistingDstPool(AbstractTestCase):
         expected_calls = [
             unittest.mock.call(cmd, stdin=DEVNULL, stdout=PIPE, stderr=PIPE, text=True, timeout=timeout_secs, check=False)
             for pools in pool_batches
-            for cmd in (["zpool", "version"], ["zpool", "list", "-Hp", "-o", "name", *pools])
+            for cmd in (["zpool", "version"], ["zpool", "list", "-Hp", "-o", "name", "--", *pools])
         ]
         self.assertEqual(expected_calls, mock_run.call_args_list)
 

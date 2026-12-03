@@ -43,6 +43,7 @@ from bzfs_main.util.connection import (
 )
 from bzfs_main.util.utils import (
     LOG_TRACE,
+    POSIX_END_OF_OPTIONS,
     PROG_NAME,
     SynchronousExecutor,
     die,
@@ -329,7 +330,9 @@ def _detect_zpool_features(job: Job, remote: Remote, available_programs: dict[st
             "feature@extensible_dataset",
             "feature@large_blocks",
         ]
-        cmd: list[str] = params.split_args(f"{params.zpool_program} get -Hp -o property,value", ",".join(propnames), r.pool)
+        cmd: list[str] = params.split_args(
+            f"{params.zpool_program} get -Hp -o property,value", POSIX_END_OF_OPTIONS, ",".join(propnames), r.pool
+        )
         try:
             lines = job.run_ssh_command_with_retries(remote, LOG_TRACE, cmd=cmd).splitlines()
         except (FileNotFoundError, PermissionError) as e:
@@ -343,7 +346,7 @@ def _detect_zpool_features(job: Job, remote: Remote, available_programs: dict[st
             assert set(propnames).issuperset(features.keys())
             validate_zfs_guid(features[POOL_GUID])
     if len(lines) == 0:
-        cmd = p.split_args(f"{p.zfs_program} list -t filesystem -Hp -o name -s name", r.pool)
+        cmd = p.split_args(f"{p.zfs_program} list -t filesystem -Hp -o name -s name", POSIX_END_OF_OPTIONS, r.pool)
         if job.try_ssh_command_with_retries(remote, LOG_TRACE, cmd=cmd) is None:
             die(f"Pool does not exist for {loc} dataset: {r.basis_root_dataset}. Manually create the pool first!")
     return features

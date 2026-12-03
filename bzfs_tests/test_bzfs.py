@@ -1271,9 +1271,9 @@ class TestJobMethods(AbstractTestCase):
         require nonrecursive commands; fully selected trees permit recursive commands with nonoverlapping roots."""
         basis = ["pool", "pool/a", "pool/a-copy", "pool/a/child"]
         cases = [
-            (basis, ["zfs", "snapshot", "-r"], ["pool"]),
-            (basis[1:], ["zfs", "snapshot", "-r"], ["pool/a", "pool/a-copy"]),
-            (["pool/a", "pool/a-copy"], ["zfs", "snapshot"], ["pool/a", "pool/a-copy"]),
+            (basis, ["zfs", "snapshot", "-r", "--"], ["pool"]),
+            (basis[1:], ["zfs", "snapshot", "-r", "--"], ["pool/a", "pool/a-copy"]),
+            (["pool/a", "pool/a-copy"], ["zfs", "snapshot", "--"], ["pool/a", "pool/a-copy"]),
         ]
         for selected, command, roots in cases:
             with self.subTest(selected=selected):
@@ -1571,10 +1571,9 @@ class TestJobMethods(AbstractTestCase):
             mock_steps.assert_called_once()
             # And exactly one zfs send/receive pipeline executed
             mock_run.assert_called_once()
-            # Strengthen: verify that the send command uses incremental flag '-i'
-            args, _ = mock_run.call_args
-            send_cmd = args[3]
-            self.assertIn("-i", send_cmd)
+            send_cmd, recv_cmd = mock_run.call_args.args[3:5]
+            self.assertEqual(["-i", "pool/src@h1", "--", "pool/src@d2"], send_cmd[-4:])
+            self.assertEqual(["--", dst_dataset], recv_cmd[-2:])
 
     @patch("bzfs_main.bzfs.detect_available_programs")
     @patch("bzfs_main.bzfs.is_zpool_feature_enabled_or_active", return_value=False)

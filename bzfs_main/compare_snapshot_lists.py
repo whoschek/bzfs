@@ -61,6 +61,7 @@ from bzfs_main.util.parallel_iterator import (
 from bzfs_main.util.utils import (
     DIR_PERMISSIONS,
     FILE_PERMISSIONS,
+    POSIX_END_OF_OPTIONS,
     HashedInterner,
     binary_search,
     human_readable_bytes,
@@ -130,7 +131,9 @@ def run_compare_snapshot_lists(job: Job, src_datasets: list[str], dst_datasets: 
         list_bookmarks: bool = p.use_bookmark and r.location == "src" and are_bookmarks_enabled(p, r)
         if list_bookmarks:
             types = "snapshot,bookmark"  # output list ordering: intentionally makes bookmarks appear *after* snapshots
-        cmd: list[str] = p.split_args(f"{p.zfs_program} list -t {types} -d 1 -Hp -o {props}")  # sorted by dataset, createtxg
+        cmd: list[str] = p.split_args(
+            f"{p.zfs_program} list -t {types} -d 1 -Hp -o {props}", POSIX_END_OF_OPTIONS
+        )  # sorted by dataset, createtxg
         for lines in zfs_list_snapshots_in_parallel(job, r, cmd, sorted_datasets):
             if list_bookmarks:
                 # `zfs list` can interleave a space-named sibling dataset between a dataset's snapshots and bookmarks.

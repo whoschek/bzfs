@@ -102,7 +102,7 @@ from bzfs_main.util.parallel_tasktree_policy import (
 from bzfs_main.util.utils import (
     DIE_STATUS,
     LOG_TRACE,
-    POSIX_END_OF_OPTIONS_MARKER,
+    POSIX_END_OF_OPTIONS,
     UMASK,
     UNIX_TIME_INFINITY_SECS,
     CustomArgumentParser,
@@ -759,7 +759,7 @@ class Job:
                 self.add_ssh_opts(
                     opts, ssh_src_user=ssh_src_user, ssh_src_port=ssh_src_port, ssh_src_config_file=ssh_src_config_file
                 )
-                opts += [POSIX_END_OF_OPTIONS_MARKER]
+                opts += [POSIX_END_OF_OPTIONS]
                 opts += _flatten(_dedupe([(resolve_dataset(src_host, src), dummy) for src, dst in args.root_dataset_pairs]))
                 subjob_name += "/create-src-snapshots"
                 subjobs[subjob_name] = bzfs_prog_header + opts
@@ -782,7 +782,7 @@ class Job:
                             ssh_src_config_file=ssh_src_config_file,
                             ssh_dst_config_file=ssh_dst_config_file,
                         )
-                        opts += [POSIX_END_OF_OPTIONS_MARKER]
+                        opts += [POSIX_END_OF_OPTIONS]
                         dataset_pairs: list[tuple[str, str]] = [
                             (resolve_dataset(src_host, src), resolve_dst_dataset(dst_hostname, dst))
                             for src, dst in args.root_dataset_pairs
@@ -807,7 +807,7 @@ class Job:
                 self.add_ssh_opts(  # i.e. dst=src, src=dummy
                     opts, ssh_dst_user=ssh_src_user, ssh_dst_port=ssh_src_port, ssh_dst_config_file=ssh_src_config_file
                 )
-                opts += [POSIX_END_OF_OPTIONS_MARKER]
+                opts += [POSIX_END_OF_OPTIONS]
                 opts += _flatten(_dedupe([(dummy, resolve_dataset(src_host, src)) for src, dst in args.root_dataset_pairs]))
                 nonlocal subjob_name
                 subjob_name += f"/{tag}"
@@ -838,7 +838,7 @@ class Job:
                     self.add_ssh_opts(
                         opts, ssh_dst_user=ssh_dst_user, ssh_dst_port=ssh_dst_port, ssh_dst_config_file=ssh_dst_config_file
                     )
-                    opts += [POSIX_END_OF_OPTIONS_MARKER]
+                    opts += [POSIX_END_OF_OPTIONS]
                     dataset_pairs = [(dummy, resolve_dst_dataset(dst_hostname, dst)) for src, dst in args.root_dataset_pairs]
                     dataset_pairs = _dedupe(dataset_pairs)
                     dataset_pairs = self.skip_nonexisting_local_dst_pools(dataset_pairs, worker_timeout_seconds)
@@ -888,7 +888,7 @@ class Job:
                 self.add_ssh_opts(  # i.e. dst=src, src=dummy
                     opts, ssh_dst_user=ssh_src_user, ssh_dst_port=ssh_src_port, ssh_dst_config_file=ssh_src_config_file
                 )
-                opts += [POSIX_END_OF_OPTIONS_MARKER]
+                opts += [POSIX_END_OF_OPTIONS]
                 opts += _flatten(_dedupe([(dummy, resolve_dataset(src_host, src)) for src, dst in args.root_dataset_pairs]))
                 subjobs[subjob_name + "/." + marker] = bzfs_prog_header + opts
 
@@ -906,7 +906,7 @@ class Job:
                     self.add_ssh_opts(
                         opts, ssh_dst_user=ssh_dst_user, ssh_dst_port=ssh_dst_port, ssh_dst_config_file=ssh_dst_config_file
                     )
-                    opts += [POSIX_END_OF_OPTIONS_MARKER]
+                    opts += [POSIX_END_OF_OPTIONS]
                     dataset_pairs = [(dummy, resolve_dst_dataset(dst_hostname, dst)) for src, dst in args.root_dataset_pairs]
                     dataset_pairs = _dedupe(dataset_pairs)
                     dataset_pairs = self.skip_nonexisting_local_dst_pools(dataset_pairs, worker_timeout_seconds)
@@ -984,7 +984,9 @@ class Job:
             sp = subprocess.run(cmd, stdin=DEVNULL, stdout=PIPE, stderr=PIPE, text=True, timeout=timeout_secs, check=False)
             if sp.returncode != 0:
                 die(f"Unexpected error {sp.returncode} on checking for existing local dst zpools: {sp.stderr.strip()}")
-            cmd = "zpool list -Hp -o name".split(" ") + sorted(existing_pools)  # don't wake up drives of unrelated pools
+            cmd = (
+                "zpool list -Hp -o name".split(" ") + [POSIX_END_OF_OPTIONS] + sorted(existing_pools)
+            )  # don't wake up drives of unrelated pools
             sp = subprocess.run(cmd, stdin=DEVNULL, stdout=PIPE, stderr=PIPE, text=True, timeout=timeout_secs, check=False)
             if sp.returncode not in (0, 1):  # missing pools can yield either status
                 die(f"Unexpected error {sp.returncode} on checking for existing local dst pools: {sp.stderr.strip()}")

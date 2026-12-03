@@ -38,6 +38,7 @@ from bzfs_main.util.utils import (
     DONT_SKIP_DATASET,
     LOG_DEBUG,
     LOG_TRACE,
+    POSIX_END_OF_OPTIONS,
     UNIX_TIME_INFINITY_SECS,
     RegexList,
     dataset_ancestor_paths,
@@ -131,7 +132,9 @@ def _filter_datasets_by_exclude_property(job: Job, remote: Remote, sorted_datase
             continue  # nothing to do anymore for this dataset subtree (note that datasets is sorted)
         skip_dataset = DONT_SKIP_DATASET
         # TODO perf: on zfs >= 2.3 use json via zfs list -j to safely merge all zfs list's into one 'zfs list' call
-        cmd = p.split_args(f"{p.zfs_program} list -t filesystem,volume -Hp -o {p.exclude_dataset_property}", dataset)
+        cmd = p.split_args(
+            f"{p.zfs_program} list -t filesystem,volume -Hp -o {p.exclude_dataset_property}", POSIX_END_OF_OPTIONS, dataset
+        )
         job.maybe_inject_delete(remote, dataset=dataset, delete_trigger="zfs_list_exclude_property")
         property_value: str | None = job.try_ssh_command_with_retries(remote, LOG_TRACE, cmd=cmd)
         if property_value is None:

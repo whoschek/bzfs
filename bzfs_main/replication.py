@@ -99,7 +99,7 @@ from bzfs_main.util.utils import (
     FILE_PERMISSIONS,
     LOG_DEBUG,
     LOG_TRACE,
-    POSIX_END_OF_OPTIONS_MARKER,
+    POSIX_END_OF_OPTIONS,
     Subprocesses,
     cut,
     die,
@@ -250,7 +250,9 @@ def _list_and_filter_src_and_dst_snapshots(
     src, dst = p.src, p.dst
 
     # list GUID and name for dst snapshots, sorted ascending by createtxg (more precise than creation time)
-    dst_cmd: list[str] = p.split_args(f"{p.zfs_program} list -t snapshot -d 1 -s createtxg -Hp -o guid,name", dst_dataset)
+    dst_cmd: list[str] = p.split_args(
+        f"{p.zfs_program} list -t snapshot -d 1 -s createtxg -Hp -o guid,name", POSIX_END_OF_OPTIONS, dst_dataset
+    )
 
     # list GUID and name for src snapshots + bookmarks, primarily sort ascending by transaction group (which is more
     # precise than creation time), secondarily sort such that snapshots appear after bookmarks for the same GUID.
@@ -265,7 +267,9 @@ def _list_and_filter_src_and_dst_snapshots(
     types: str = "snapshot"
     types += ",bookmark" if (p.use_bookmark or p.create_bookmarks != "none") and are_bookmarks_enabled(p, src) else ""
     props: str = job.creation_prefix + "creation,guid,name" if filter_needs_creation_time else "guid,name"
-    src_cmd = p.split_args(f"{p.zfs_program} list -t {types} -s createtxg -s type -d 1 -Hp -o {props}", src_dataset)
+    src_cmd = p.split_args(
+        f"{p.zfs_program} list -t {types} -s createtxg -s type -d 1 -Hp -o {props}", POSIX_END_OF_OPTIONS, src_dataset
+    )
     job.maybe_inject_delete(src, dataset=src_dataset, delete_trigger="zfs_list_snapshot_src")
     src_snapshots_and_bookmarks, dst_snapshots_with_guids_str = run_in_parallel(  # list src+dst snapshots in parallel
         lambda: job.try_ssh_command(src, LOG_TRACE, cmd=src_cmd),
@@ -395,7 +399,7 @@ def _rollback_dst_dataset_if_necessary(
             log.info(p.dry(f"{tid} Rolling back destination to most recent snapshot: %s"), latest_dst_snapshot)
             # rollback just in case the dst dataset was modified since its most recent snapshot
             done_checking = done_checking or _check_zfs_dataset_busy(job, dst, dst_dataset)
-            cmd: list[str] = p.split_args(f"{dst.sudo} {p.zfs_program} rollback", latest_dst_snapshot)
+            cmd: list[str] = p.split_args(f"{dst.sudo} {p.zfs_program} rollback", POSIX_END_OF_OPTIONS, latest_dst_snapshot)
             job.try_ssh_command(dst, LOG_DEBUG, is_dry=p.dry_run, print_stdout=True, cmd=cmd, exists=False)
 
     # find most recent snapshot (or bookmark) that src and dst have in common - we'll start to replicate
@@ -433,7 +437,9 @@ def _rollback_dst_dataset_if_necessary(
         log.info(p.dry(f"{tid} Rolling back destination to most recent common snapshot: %s"), latest_common_dst_snapshot)
         done_checking = done_checking or _check_zfs_dataset_busy(job, dst, dst_dataset)
         cmd = p.split_args(
-            f"{dst.sudo} {p.zfs_program} rollback -r {p.force_unmount} {p.force_hard}", latest_common_dst_snapshot
+            f"{dst.sudo} {p.zfs_program} rollback -r {p.force_unmount} {p.force_hard}",
+            POSIX_END_OF_OPTIONS,
+            latest_common_dst_snapshot,
         )
         try:
             job.run_ssh_command(dst, LOG_DEBUG, is_dry=p.dry_run, print_stdout=True, cmd=cmd)
@@ -501,18 +507,25 @@ def _replicate_dataset_fully(
 
         recv_resume_token_result: tuple[str | None, list[str], list[str]] = _recv_resume_token(job, dst_dataset)
         recv_resume_token, send_resume_opts, recv_resume_opts = recv_resume_token_result
-        curr_size: int = _estimate_send_size(job, src, dst_dataset, recv_resume_token, oldest_src_snapshot)
+        curr_size: int = _estimate_send_size(
+            job, src, dst_dataset, recv_resume_token, POSIX_END_OF_OPTIONS, oldest_src_snapshot
+        )
         humansize: str = _format_size(curr_size)
         if recv_resume_token:
             oldest_src_snapshot = _decode_resume_token(job, recv_resume_token, src_dataset, dst_dataset, included_src_guids)
             send_opts: list[str] = p.curr_zfs_send_resume_opts + send_resume_opts  # e.g. curr + ["-t", "1-c740b4779-..."]
         else:
-            send_opts = p.curr_zfs_send_program_opts + [oldest_src_snapshot]
+            send_opts = p.curr_zfs_send_program_opts + [POSIX_END_OF_OPTIONS, oldest_src_snapshot]
         send_cmd: list[str] = p.split_args(f"{src.sudo} {p.zfs_program} send", send_opts)
         recv_opts: list[str] = list(p.zfs_full_recv_opts) + recv_resume_opts
         recv_opts, set_opts = _add_recv_property_options(job, True, recv_opts, src_dataset, props_cache)
         recv_cmd: list[str] = p.split_args(
-            f"{dst.sudo} {p.zfs_program} receive -F", p.dry_run_recv, recv_opts, dst_dataset, allow_all=True
+            f"{dst.sudo} {p.zfs_program} receive -F",
+            p.dry_run_recv,
+            recv_opts,
+            POSIX_END_OF_OPTIONS,
+            dst_dataset,
+            allow_all=True,
         )
         log.info(p.dry(f"{tid} Full send: %s"), f"{oldest_src_snapshot} --> {dst_dataset} ({humansize.strip()}) ...")
         done_checking = done_checking or _check_zfs_dataset_busy(job, dst, dst_dataset)
@@ -630,12 +643,17 @@ def _replicate_dataset_incrementally(
         if recv_resume_token:
             send_opts: list[str] = p.curr_zfs_send_resume_opts + send_resume_opts  # e.g. curr + ["-t", "1-c740b4779-..."]
         else:
-            send_opts = p.curr_zfs_send_program_opts + [incr_flag, from_snap, to_snap]
+            send_opts = p.curr_zfs_send_program_opts + [incr_flag, from_snap, POSIX_END_OF_OPTIONS, to_snap]
         send_cmd: list[str] = p.split_args(f"{src.sudo} {p.zfs_program} send", send_opts)
         recv_opts: list[str] = list(p.zfs_recv_program_opts) + recv_resume_opts
         recv_opts, set_opts = _add_recv_property_options(job, False, recv_opts, src_dataset, props_cache)
         recv_cmd: list[str] = p.split_args(
-            f"{dst.sudo} {p.zfs_program} receive", p.dry_run_recv, recv_opts, dst_dataset, allow_all=True
+            f"{dst.sudo} {p.zfs_program} receive",
+            p.dry_run_recv,
+            recv_opts,
+            POSIX_END_OF_OPTIONS,
+            dst_dataset,
+            allow_all=True,
         )
         dense_size: str = p.two_or_more_spaces_regex.sub("", humansize.strip())
         log.info(
@@ -886,7 +904,7 @@ def _run_zfs_send_receive(
 def _clear_resumable_recv_state(job: Job, dst_dataset: str) -> bool:
     p, log = job.params, job.params.log
     log.warning(p.dry("Aborting an interrupted zfs receive -s, deleting partially received state: %s"), dst_dataset)
-    cmd: list[str] = p.split_args(f"{p.dst.sudo} {p.zfs_program} receive -A", dst_dataset)
+    cmd: list[str] = p.split_args(f"{p.dst.sudo} {p.zfs_program} receive -A", POSIX_END_OF_OPTIONS, dst_dataset)
     job.try_ssh_command(p.dst, LOG_TRACE, is_dry=p.dry_run, print_stdout=True, cmd=cmd)
     log.log(LOG_TRACE, p.dry("Done Aborting an interrupted zfs receive -s: %s"), dst_dataset)
     return True
@@ -978,7 +996,9 @@ def _recv_resume_token(job: Job, dst_dataset: str) -> tuple[str | None, list[str
     recv_resume_token: str | None = None
     send_resume_opts: list[str] = []
     if job.dst_dataset_exists[dst_dataset]:
-        cmd: list[str] = p.split_args(f"{p.zfs_program} get -Hp -o value -s none receive_resume_token", dst_dataset)
+        cmd: list[str] = p.split_args(
+            f"{p.zfs_program} get -Hp -o value -s none", POSIX_END_OF_OPTIONS, "receive_resume_token", dst_dataset
+        )
         job.maybe_inject_delete(p.dst, dataset=dst_dataset, delete_trigger="zfs_get_recv_resume_token")
         try:
             recv_resume_token = job.run_ssh_command(p.dst, LOG_TRACE, cmd=cmd).rstrip()
@@ -1031,7 +1051,9 @@ def _decode_resume_token(
     is_raw_mode_conflict: bool = is_raw_token != is_raw_send
     if is_raw_mode_conflict and not is_raw_token:
         # `--raw` does not produce a raw stream for an unencrypted source, so a token without `rawok` remains compatible.
-        cmd: list[str] = p.split_args(f"{p.zfs_program} get -Hp -o value -s none encryptionroot", src_dataset)
+        cmd: list[str] = p.split_args(
+            f"{p.zfs_program} get -Hp -o value -s none", POSIX_END_OF_OPTIONS, "encryptionroot", src_dataset
+        )
         encryptionroot: str = (job.try_ssh_command(p.src, LOG_TRACE, cmd=cmd, exists=False) or "").rstrip("\n")
         assert encryptionroot
         is_raw_mode_conflict = encryptionroot != "-"  # encryptionroot != "-" indicates an encrypted dataset
@@ -1104,7 +1126,9 @@ def _pv_cmd(job: Job, size_estimate_bytes: int, size_estimate_human: str, disabl
 def is_inconsistent(job: Job, remote: Remote, dataset: str) -> bool:
     """Returns the `inconsistent` ZFS property of the given dataset."""
     p = job.params
-    cmd: list[str] = p.split_args(f"{p.zfs_program} list -t filesystem,volume -Hp -o inconsistent", dataset)
+    cmd: list[str] = p.split_args(
+        f"{p.zfs_program} list -t filesystem,volume -Hp -o inconsistent", POSIX_END_OF_OPTIONS, dataset
+    )
     try:
         return job.run_ssh_command(remote, LOG_TRACE, cmd=cmd).rstrip() != "0"
     except (subprocess.CalledProcessError, UnicodeDecodeError) as e:
@@ -1147,7 +1171,12 @@ def _delete_snapshot(job: Job, r: Remote, dataset: str, snapshots_to_delete: str
 def _delete_snapshot_cmd(p: Params, r: Remote, snapshots_to_delete: str) -> list[str]:
     """Builds zfs destroy command for given snapshots."""
     return p.split_args(
-        f"{r.sudo} {p.zfs_program} destroy", p.force_hard, p.verbose_destroy, p.dry_run_destroy, snapshots_to_delete
+        f"{r.sudo} {p.zfs_program} destroy",
+        p.force_hard,
+        p.verbose_destroy,
+        p.dry_run_destroy,
+        POSIX_END_OF_OPTIONS,
+        snapshots_to_delete,
     )
 
 
@@ -1163,7 +1192,7 @@ def delete_bookmarks(job: Job, remote: Remote, dataset: str, snapshot_tags: list
         dataset,
         dataset + "#" + ",".join(snapshot_tags),
     )
-    cmd: list[str] = p.split_args(f"{remote.sudo} {p.zfs_program} destroy")
+    cmd: list[str] = p.split_args(f"{remote.sudo} {p.zfs_program} destroy", POSIX_END_OF_OPTIONS)
     run_ssh_cmd_parallel(
         job,
         remote,
@@ -1186,6 +1215,7 @@ def delete_datasets(job: Job, remote: Remote, datasets: Iterable[str]) -> None:
         cmd: list[str] = p.split_args(
             f"{remote.sudo} {p.zfs_program} destroy -r {p.force_unmount} {p.force_hard} {p.verbose_destroy}",
             p.dry_run_destroy,
+            POSIX_END_OF_OPTIONS,
             dataset,
         )
         is_dry: bool = False  # False is safe because we're using the 'zfs destroy -n' flag
@@ -1205,7 +1235,7 @@ def _create_zfs_filesystem(job: Job, filesystem: str) -> None:
     for component in filesystem.split("/"):
         parent += component
         if not job.dst_dataset_exists[parent]:
-            cmd: list[str] = p.split_args(f"{p.dst.sudo} {p.zfs_program} create -p", no_mount, parent)
+            cmd: list[str] = p.split_args(f"{p.dst.sudo} {p.zfs_program} create -p", no_mount, POSIX_END_OF_OPTIONS, parent)
             try:
                 job.maybe_inject_error(cmd=cmd, error_trigger="zfs_create_filesystem")
                 job.run_ssh_command(p.dst, LOG_DEBUG, is_dry=p.dry_run, print_stdout=True, cmd=cmd)
@@ -1248,7 +1278,9 @@ def _create_zfs_bookmarks(
             stderr: str = stderr_to_str(e.stderr) if isinstance(e, subprocess.CalledProcessError) else ""
             if ": bookmark exists" in stderr:
                 # verify value of actual bookmark GUID is as expected
-                query_cmd: list[str] = p.split_args(f"{p.zfs_program} list -t bookmark -Hp -o guid", bookmark)
+                query_cmd: list[str] = p.split_args(
+                    f"{p.zfs_program} list -t bookmark -Hp -o guid", POSIX_END_OF_OPTIONS, bookmark
+                )
                 try:
                     job.maybe_inject_error(cmd=query_cmd, error_trigger="zfs_list_bookmark_guid")
                     actual_guid: str = job.run_ssh_command(remote, LOG_DEBUG, cmd=query_cmd).rstrip()
@@ -1263,7 +1295,7 @@ def _create_zfs_bookmarks(
             xprint(p.log, stderr, file=sys.stderr, end="")
             raise RetryableError(display_msg="zfs bookmark") from e
 
-    cmd: list[str] = p.split_args(f"{remote.sudo} {p.zfs_program} bookmark")
+    cmd: list[str] = p.split_args(f"{remote.sudo} {p.zfs_program} bookmark", POSIX_END_OF_OPTIONS)
     run_ssh_cmd_parallel(
         job, remote, [(cmd, snapshots)], lambda _cmd, batch: _create_zfs_bookmark(_cmd + batch), max_batch_items=1
     )
@@ -1317,7 +1349,15 @@ def _estimate_send_sizes_in_parallel(
         return [
             (
                 executor.submit(
-                    _estimate_send_size, job, r, dst_dataset, resume_token if i == 0 else None, incr_flag, from_snap, to_snap
+                    _estimate_send_size,
+                    job,
+                    r,
+                    dst_dataset,
+                    resume_token if i == 0 else None,
+                    incr_flag,
+                    from_snap,
+                    POSIX_END_OF_OPTIONS,
+                    to_snap,
                 )
                 for i, (incr_flag, from_snap, to_snap, _to_snapshots) in enumerate(steps_todo)
             )  # advancing the lazy on-demand Python Generator submits the next task and yields the corresponding Future
@@ -1339,7 +1379,7 @@ def _zfs_set(job: Job, properties: list[str], remote: Remote, dataset: str) -> N
     # set properties in batches without creating a command line that's too big for the OS to handle
     cmd: list[str] = p.split_args(f"{remote.sudo} {p.zfs_program} set")
     if p.is_program_available(ZFS_VERSION_IS_AT_LEAST_2_2_0, remote.location):
-        cmd.append(POSIX_END_OF_OPTIONS_MARKER)
+        cmd.append(POSIX_END_OF_OPTIONS)
     run_ssh_cmd_batched(
         job,
         remote,
@@ -1378,7 +1418,7 @@ def _zfs_get(
     props: dict[str, str | None] | None = props_cache.get(cache_key)
     if props is None:
         cmd: list[str] = p.split_args(
-            f"{p.zfs_program} get -Hp -o", output_columns, "-s", sources, POSIX_END_OF_OPTIONS_MARKER, propnames, dataset
+            f"{p.zfs_program} get -Hp -o", output_columns, "-s", sources, POSIX_END_OF_OPTIONS, propnames, dataset
         )
         lines: str = job.run_ssh_command(remote, LOG_TRACE, cmd=cmd)
         is_name_value_pair: bool = "," in output_columns

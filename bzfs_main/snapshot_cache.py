@@ -173,6 +173,7 @@ from bzfs_main.util.utils import (
     DIR_PERMISSIONS,
     FILE_PERMISSIONS,
     LOG_TRACE,
+    POSIX_END_OF_OPTIONS,
     SortedInterner,
     sha256_urlsafe_base64,
     stderr_to_str,
@@ -285,7 +286,9 @@ class SnapshotCache:
 
         assert (not self.job.is_test_mode) or sorted_datasets == sorted(sorted_datasets), "List is not sorted"
         p = self.job.params
-        cmd: list[str] = p.split_args(f"{p.zfs_program} list -t filesystem,volume -s name -Hp -o snapshots_changed,name")
+        cmd: list[str] = p.split_args(
+            f"{p.zfs_program} list -t filesystem,volume -s name -Hp -o snapshots_changed,name", POSIX_END_OF_OPTIONS
+        )
         results: dict[str, int] = {}
         interner: SortedInterner[str] = SortedInterner(sorted_datasets)  # reduces memory footprint
         for lines in itr_ssh_cmd_parallel(
