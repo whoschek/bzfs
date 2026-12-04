@@ -28,7 +28,7 @@
 set -eo pipefail
 
 usage() {
-    prog_name="$(basename "$0")"
+    prog_name="$(basename -- "$0")"
     cat << EOF
 Usage: ${prog_name} up|down|shell|runjob [-v]|monitor [-v]
 
@@ -66,51 +66,58 @@ CONTAINER_USER_GID="$(id -g)"
 CONTAINER_USER_HOME="$HOME"
 CONTAINER_HOST_HOME="${CONTAINER_USER_HOME}/${BZFS_CONTAINER_NAME}"
 DOCKER_CLI="${DOCKER_CLI:-$(command -v nerdctl || command -v docker)}"  # Lima includes nerdctl which is compatible w/ docker
-DOCKER_CLI="sudo $DOCKER_CLI"
+
+docker_cli() {
+    sudo -- "$DOCKER_CLI" "$@"
+}
 
 container_exec() {
-    $DOCKER_CLI container exec --user="${CONTAINER_USER_UID}:${CONTAINER_USER_GID}" "$BZFS_CONTAINER_NAME" ${1+"$@"}
+    docker_cli container exec --user="${CONTAINER_USER_UID}:${CONTAINER_USER_GID}" -- "$BZFS_CONTAINER_NAME" ${1+"$@"}
 }
 
 fetch_latest_stable_bzfs_tag() {  # for example returns 'v1.20.0'
-    git ls-remote --refs --tags --sort='version:refname' "$BZFS_GIT_REMOTE" 'refs/tags/v*' |
+    git ls-remote --refs --tags --sort='version:refname' -- "$BZFS_GIT_REMOTE" 'refs/tags/v*' |
         sed 's#^[^[:space:]]*[[:space:]]refs/tags/##' |
         grep -E '^v[0-9]+([.][0-9]+)*$' |
         tail -n 1
 }
 
 require_running_container() {
-    if [[ "$($DOCKER_CLI container inspect --format='{{.State.Running}}' "$BZFS_CONTAINER_NAME" 2> /dev/null)" != "true" ]]; then
+    if [[ "$(docker_cli container inspect --format='{{.State.Running}}' -- "$BZFS_CONTAINER_NAME" 2> /dev/null)" != "true" ]]; then
         echo "ERROR: Container '$BZFS_CONTAINER_NAME' is not running; use 'up' first" >&2
         exit 1
     fi
 }
 
 prepare_container_host_home() {
-    mkdir -p "$CONTAINER_HOST_HOME/bzfs-config/etc" "$CONTAINER_HOST_HOME/bzfs-config/cron.d"
-    mkdir -p "$CONTAINER_HOST_HOME/bzfs-job-logs" "$CONTAINER_HOST_HOME/bzfs-logs" "$CONTAINER_HOST_HOME/bzfs-var-log"
-    chmod u=rwx,go= "$CONTAINER_HOST_HOME/bzfs-job-logs" "$CONTAINER_HOST_HOME/bzfs-logs" "$CONTAINER_HOST_HOME/bzfs-var-log"
+    if [[ "$CONTAINER_USER_HOME" != /* || ! -d "$CONTAINER_USER_HOME" || "$CONTAINER_USER_HOME" -ef / ]]; then
+        echo "ERROR: HOME must be an existing absolute directory other than /" >&2
+        exit 1
+    fi
+    mkdir -p -- "$CONTAINER_HOST_HOME/bzfs-config/etc" "$CONTAINER_HOST_HOME/bzfs-config/cron.d"
+    mkdir -p -- "$CONTAINER_HOST_HOME/bzfs-job-logs" "$CONTAINER_HOST_HOME/bzfs-logs" "$CONTAINER_HOST_HOME/bzfs-var-log"
+    chmod -- u=rwx,go= "$CONTAINER_HOST_HOME/bzfs-job-logs" "$CONTAINER_HOST_HOME/bzfs-logs" "$CONTAINER_HOST_HOME/bzfs-var-log"
 
     # configure /etc/ssh/ for the docker container, using /etc/ssh/ as template; will be bind-mounted
     etc_ssh_volume_source="$CONTAINER_HOST_HOME/bzfs-config/etc/ssh"
-    sudo rm -rf "$etc_ssh_volume_source"
-    sudo cp -a /etc/ssh "$etc_ssh_volume_source"
+    sudo rm -rf -- "$etc_ssh_volume_source"
+    sudo cp -a -- /etc/ssh "$etc_ssh_volume_source"
 
     # configure /etc/hpnssh/ for the docker container, using /etc/ssh/ as template; will be bind-mounted
     etc_hpnssh_volume_source="$CONTAINER_HOST_HOME/bzfs-config/etc/hpnssh"
-    sudo rm -rf "$etc_hpnssh_volume_source"
-    sudo cp -a /etc/ssh "$etc_hpnssh_volume_source"
-    sudo sed -i 's#/etc/ssh#/etc/hpnssh#g' "$etc_hpnssh_volume_source/sshd_config"  # change /etc/ssh to /etc/hpnssh
+    sudo rm -rf -- "$etc_hpnssh_volume_source"
+    sudo cp -a -- /etc/ssh "$etc_hpnssh_volume_source"
+    sudo sed -i -- 's#/etc/ssh#/etc/hpnssh#g' "$etc_hpnssh_volume_source/sshd_config"  # change /etc/ssh to /etc/hpnssh
 
     for sshd_config in "$etc_ssh_volume_source/sshd_config" "$etc_hpnssh_volume_source/sshd_config"; do
-        sudo sed -i -E '/^[[:space:]]*#?[[:space:]]*Port[[:space:]]+[0-9]+/Id' "$sshd_config"  # remove existing ports
-        sudo sed -i -E 's|^([[:space:]]*)Include([[:space:]]+)|\1# Include\2|I' "$sshd_config"  # comment out Include directives
+        sudo sed -i -E -- '/^[[:space:]]*#?[[:space:]]*Port[[:space:]]+[0-9]+/Id' "$sshd_config"  # remove existing ports
+        sudo sed -i -E -- 's|^([[:space:]]*)Include([[:space:]]+)|\1# Include\2|I' "$sshd_config"  # comment out Include directives
         # comment out any non-comment line that contains a PasswordAuthentication directive unless it says 'no'
-        sudo sed -i -E '/^[[:space:]]*#/!{/PasswordAuthentication/I{/^PasswordAuthentication no$/I! s/^/# /;}}' "$sshd_config"
-        sudo sed -i '1i PubkeyAuthentication yes' "$sshd_config"  # prepend explicit pubkey auth directive
-        sudo sed -i '1i PermitRootLogin no' "$sshd_config"  # prepend strict safe directive
-        sudo sed -i '1i KbdInteractiveAuthentication no' "$sshd_config"  # prepend strict safe directive
-        sudo sed -i '1i PasswordAuthentication no' "$sshd_config"  # prepend strict safe directive
+        sudo sed -i -E -- '/^[[:space:]]*#/!{/PasswordAuthentication/I{/^PasswordAuthentication no$/I! s/^/# /;}}' "$sshd_config"
+        sudo sed -i -- '1i PubkeyAuthentication yes' "$sshd_config"  # prepend explicit pubkey auth directive
+        sudo sed -i -- '1i PermitRootLogin no' "$sshd_config"  # prepend strict safe directive
+        sudo sed -i -- '1i KbdInteractiveAuthentication no' "$sshd_config"  # prepend strict safe directive
+        sudo sed -i -- '1i PasswordAuthentication no' "$sshd_config"  # prepend strict safe directive
     done
 
     if [[ "$BZFS_DOCKER_INSTALL_HPNSSH" == "true" ]]; then
@@ -118,9 +125,9 @@ prepare_container_host_home() {
     else
         sshd_config="$etc_ssh_volume_source/sshd_config"
     fi
-    sudo sed -i "1i Port 2222" "$sshd_config"  # prepend port 2222
+    sudo sed -i -- "1i Port 2222" "$sshd_config"  # prepend port 2222
     if [[ "$BZFS_HOST_PORT" != "2222" ]]; then
-        sudo sed -i "1i Port $BZFS_HOST_PORT" "$sshd_config"  # prepend internal port
+        sudo sed -i -- "1i Port $BZFS_HOST_PORT" "$sshd_config"  # prepend internal port
     fi
 }
 
@@ -132,12 +139,12 @@ fi
 case "$1" in
     up)
         prepare_container_host_home
-        $DOCKER_CLI image ls  # list all docker images in the local registry
+        docker_cli image ls  # list all docker images in the local registry
 
         # run container if it doesn't exist yet
-        if ! $DOCKER_CLI container inspect "$BZFS_CONTAINER_NAME" > /dev/null 2>&1; then
+        if ! docker_cli container inspect -- "$BZFS_CONTAINER_NAME" > /dev/null 2>&1; then
             BZFS_DOCKER_IMAGE="${BZFS_DOCKER_IMAGE:-$(fetch_latest_stable_bzfs_tag)-ubuntu-24.04}"  # e.g. 'docker.io/mydockerhubuser/bzfs:v1.20.0-ubuntu-24.04'
-            $DOCKER_CLI container run --detach \
+            docker_cli container run --detach \
                 --name="$BZFS_CONTAINER_NAME" \
                 --restart=unless-stopped \
                 --env="BZFS_CONTAINER_USER_NAME=$CONTAINER_USER_NAME" \
@@ -165,24 +172,24 @@ case "$1" in
                 --add-host="$(hostname):127.0.0.1" \
                 --device=/dev/zfs:/dev/zfs \
                 --privileged \
-                "$BZFS_DOCKER_IMAGE"
+                -- "$BZFS_DOCKER_IMAGE"
         # start container if it isn't running yet aka if it has been stopped
-        elif [[ "$($DOCKER_CLI container inspect --format='{{.State.Running}}' "$BZFS_CONTAINER_NAME" 2> /dev/null)" != "true" ]]; then
-            $DOCKER_CLI container start "$BZFS_CONTAINER_NAME"
+        elif [[ "$(docker_cli container inspect --format='{{.State.Running}}' -- "$BZFS_CONTAINER_NAME" 2> /dev/null)" != "true" ]]; then
+            docker_cli container start -- "$BZFS_CONTAINER_NAME"
         fi
         ;;
     down)
-        if $DOCKER_CLI container inspect "$BZFS_CONTAINER_NAME" > /dev/null 2>&1; then
-            $DOCKER_CLI container stop "$BZFS_CONTAINER_NAME"
-            $DOCKER_CLI container rm "$BZFS_CONTAINER_NAME"
+        if docker_cli container inspect -- "$BZFS_CONTAINER_NAME" > /dev/null 2>&1; then
+            docker_cli container stop -- "$BZFS_CONTAINER_NAME"
+            docker_cli container rm -- "$BZFS_CONTAINER_NAME"
         fi
         ;;
     shell)
         require_running_container
-        $DOCKER_CLI container exec -it \
+        docker_cli container exec -it \
             --user="${CONTAINER_USER_UID}:${CONTAINER_USER_GID}" \
             --workdir="$CONTAINER_USER_HOME" \
-            "$BZFS_CONTAINER_NAME" \
+            -- "$BZFS_CONTAINER_NAME" \
             bash -l
         ;;
     runjob)

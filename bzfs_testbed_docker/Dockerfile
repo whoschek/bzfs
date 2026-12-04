@@ -47,7 +47,7 @@ RUN export DEBIAN_FRONTEND=noninteractive \
        fi \
     && rm -rf /var/lib/apt/lists/*
 
-RUN git clone --single-branch --branch="$BZFS_GIT_TAG" "$BZFS_GIT_REMOTE" /bzfs \
+RUN git clone --single-branch --branch="$BZFS_GIT_TAG" -- "$BZFS_GIT_REMOTE" /bzfs \
     && ln -s /bzfs/bzfs_main/bzfs /usr/local/bin/bzfs \
     && ln -s /bzfs/bzfs_main/bzfs_jobrunner /usr/local/bin/bzfs_jobrunner \
     && chmod u=rwx,go=rx /usr/local/bin/docker_entrypoint.sh

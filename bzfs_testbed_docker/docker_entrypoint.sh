@@ -25,6 +25,10 @@ ensure_container_user() {
     local container_user_gid="${BZFS_CONTAINER_USER_GID:?BZFS_CONTAINER_USER_GID must not be empty}"
     local container_user_home="${BZFS_CONTAINER_USER_HOME:?BZFS_CONTAINER_USER_HOME must not be empty}"
 
+    if [[ "$container_user_home" != /* ]] || ! mkdir -p -- "$container_user_home" || [[ "$container_user_home" -ef / ]]; then
+        echo "ERROR: BZFS_CONTAINER_USER_HOME must be an absolute directory other than /" >&2
+        exit 1
+    fi
     if ! getent group "$container_user_gid" > /dev/null; then
         groupadd --gid "$container_user_gid" "$container_user_name"
     fi
@@ -37,7 +41,7 @@ ensure_container_user() {
     cp -a /bzfs.ssh/. "$container_user_home/.ssh/"
     mkdir -p "$container_user_home/.ssh/bzfs"
     chmod u=rwx,go= "$container_user_home/.ssh" "$container_user_home/.ssh/bzfs"
-    chown -R "$container_user_uid:$container_user_gid" "$container_user_home"
+    chown -R -- "$container_user_uid:$container_user_gid" "$container_user_home"
 
     printf '%s ALL=(root) NOPASSWD: %s\n' "$container_user_name" "$(command -v zfs)" > /etc/sudoers.d/bzfs-container-user
     chmod u=r,g=r,o= /etc/sudoers.d/bzfs-container-user
