@@ -29,10 +29,11 @@ export LIMA_VM_CONTAINERD="${LIMA_VM_CONTAINERD:-system}"  # rootful containerd 
 testbed_hostname_prefix_ere="$(printf '%s\n' "$TESTBED_HOSTNAME_PREFIX" | sed 's/[][(){}.^$*+?|\\]/\\&/g')"  # regex escape
 export LIMA_MESH_VMS="^${testbed_hostname_prefix_ere}.*"
 export LIMA_NO_RUN_TESTS="${LIMA_NO_RUN_TESTS:-true}"
-mydir="$(dirname "$(realpath "${BASH_SOURCE[0]}")")"
+script_path="$(realpath "${BASH_SOURCE[0]}")"
+script_dir="$(dirname "$script_path")"
 
 usage() {
-    prog_name="$(basename "$0")"
+    prog_name="$(basename -- "$0")"
     cat << EOF
 Usage: ${prog_name} --create|--delete
 
@@ -51,22 +52,22 @@ create_vm_group() {
         printf -v padded_i "%02d" "$i"
         export LIMA_VM_NAME="${TESTBED_HOSTNAME_PREFIX}${group}${padded_i}"
         export LIMA_SSH_PORT=0
-        "$mydir/lima_vm.sh"  # uses Lima to create and spin up a local guest VM
-        limactl shell --tty=false --workdir=/ "$LIMA_VM_NAME" -- env \
+        "$script_dir/lima_vm.sh"  # uses Lima to create and spin up a local guest VM
+        limactl shell --tty=false --workdir=/ -- "$LIMA_VM_NAME" env \
             pool="$group" \
             zpool_capacity_mb="$TESTBED_ZPOOL_CAPACITY_MB" \
             bash -s << 'EOF'
 # prepare VM
 set -eo pipefail
 if command -v zfs > /dev/null 2>&1; then
-    if ! zpool list -H "$pool" >/dev/null 2>&1; then
-        truncate -s "${zpool_capacity_mb}M" ~/test_pool_"$pool"  # create sparse test file
-        sudo zpool create -o autotrim=on -O canmount=off -O atime=off "$pool" ~/test_pool_"$pool"  # create empty test pool
+    if ! zpool list -H -- "$pool" >/dev/null 2>&1; then
+        truncate -s "${zpool_capacity_mb}M" -- ~/test_pool_"$pool"  # create sparse test file
+        sudo zpool create -o autotrim=on -O canmount=off -O atime=off -- "$pool" ~/test_pool_"$pool"  # create empty test pool
     fi
-    if ! sudo zfs list -H "$pool/foo/bar" >/dev/null 2>&1; then
-        sudo zfs create -p "$pool/foo/bar"  # create example test datasets
+    if ! sudo zfs list -H -- "$pool/foo/bar" >/dev/null 2>&1; then
+        sudo zfs create -p -- "$pool/foo/bar"  # create example test datasets
         if [[ "$pool" == "src" ]]; then
-            sudo chown -R "$USER" "/$pool/foo/bar"
+            sudo chown -R -- "$USER" "/$pool/foo/bar"
             echo "hello $(hostname) $(date)" > "/$pool/foo/bar/hello.txt"
         fi
     fi
@@ -85,11 +86,11 @@ delete_matching_vms() {
     done < <(grep -E -- "$LIMA_MESH_VMS" <<< "$lima_vm_names" || [[ "$?" -eq 1 ]]) # 1 means "no match"
     for vm in "${matching_vm_names[@]}"; do
         echo "Stopping Lima VM: $vm"
-        limactl stop --tty=false --force "$vm" || true
+        limactl stop --tty=false --force -- "$vm" || true
     done
     for vm in "${matching_vm_names[@]}"; do
         echo "Deleting Lima VM: $vm"
-        limactl delete --tty=false --force "$vm"
+        limactl delete --tty=false --force -- "$vm"
     done
 }
 

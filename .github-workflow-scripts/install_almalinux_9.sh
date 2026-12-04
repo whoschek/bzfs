@@ -36,7 +36,7 @@ if [[ "$SSH_PROGRAM" == "hpnssh" ]]; then  # see https://www.psc.edu/hpn-ssh-hom
     printf '%s\n' "Port 2222" | sudo tee -a /etc/hpnssh/sshd_config > /dev/null  # add port 2222
     sudo pkill -x hpnsshd || true
     hpnsshd_bin="$(command -v hpnsshd)"
-    sudo "$hpnsshd_bin" -f /etc/hpnssh/sshd_config
+    sudo -- "$hpnsshd_bin" -f /etc/hpnssh/sshd_config
     if ! pgrep -x hpnsshd > /dev/null; then
         echo "ERROR: hpnsshd daemon failed to start." >&2
         exit 1
@@ -65,15 +65,15 @@ if [[ "$ZFS_VERSION" != "none" ]]; then
             zfs_source_repo="${ZFS_VERSION}-source"
             echo "Falling back to source build from repo '$zfs_source_repo' on '$arch' ..."
             build_dir="$(mktemp -d)"
-            trap 'rm -rf "$build_dir"' EXIT
+            trap 'rm -rf -- "$build_dir"' EXIT
             sudo dnf config-manager --set-enabled crb
             sudo dnf install -y rpm-build
             sudo dnf install -y dkms --enablerepo=epel
-            dnf -y download --source --disablerepo='*' --enablerepo="$zfs_source_repo" --destdir "$build_dir" zfs-dkms zfs
-            sudo dnf -y builddep "$build_dir"/zfs-dkms-[0-9]*.src.rpm "$build_dir"/zfs-[0-9]*.src.rpm
-            rpmbuild --rebuild "$build_dir"/zfs-dkms-[0-9]*.src.rpm "$build_dir"/zfs-[0-9]*.src.rpm
-            sudo dnf -y install "$HOME"/rpmbuild/RPMS/noarch/zfs-dkms-*.rpm
-            sudo dnf -y install \
+            dnf -y download --source --disablerepo='*' --enablerepo="$zfs_source_repo" --destdir="$build_dir" zfs-dkms zfs
+            sudo dnf builddep -y -- "$build_dir"/zfs-dkms-[0-9]*.src.rpm "$build_dir"/zfs-[0-9]*.src.rpm
+            rpmbuild --rebuild -- "$build_dir"/zfs-dkms-[0-9]*.src.rpm "$build_dir"/zfs-[0-9]*.src.rpm
+            sudo dnf install -y -- "$HOME"/rpmbuild/RPMS/noarch/zfs-dkms-*.rpm
+            sudo dnf install -y -- \
                 "$HOME"/rpmbuild/RPMS/"$arch"/libnvpair[0-9]-[0-9]*.rpm \
                 "$HOME"/rpmbuild/RPMS/"$arch"/libuutil[0-9]-[0-9]*.rpm \
                 "$HOME"/rpmbuild/RPMS/"$arch"/libzpool[0-9]-[0-9]*.rpm \
@@ -84,7 +84,7 @@ if [[ "$ZFS_VERSION" != "none" ]]; then
                 sudo dkms autoinstall -k "$kernel_release"
             done
             printf 'zfs\n' | sudo tee /etc/modules-load.d/zfs.conf > /dev/null  # autoload zfs module on reboot
-            touch ~/.bzfs_zfs_done
+            touch -- ~/.bzfs_zfs_done
         fi
     fi
     sudo modprobe zfs
@@ -92,14 +92,14 @@ if [[ "$ZFS_VERSION" != "none" ]]; then
 fi
 
 # shellcheck disable=SC2174
-mkdir -p --mode=u=rwx,go= "$HOME/.ssh"
+mkdir -p --mode=u=rwx,go= -- "$HOME/.ssh"
 # shellcheck disable=SC2174
-mkdir -p --mode=u=rwx,go= "$HOME/.ssh/bzfs"
+mkdir -p --mode=u=rwx,go= -- "$HOME/.ssh/bzfs"
 if [[ ! -f ~/.bzfs_keys_done ]]; then
-    rm -f "$HOME/.ssh/id_rsa" "$HOME/.ssh/id_rsa.pub"
+    rm -f -- "$HOME/.ssh/id_rsa" "$HOME/.ssh/id_rsa.pub"
     ssh-keygen -t rsa -f "$HOME/.ssh/id_rsa" -q -N "" # create private key and public key
-    cat "$HOME/.ssh/id_rsa.pub" >> "$HOME/.ssh/authorized_keys"
-    chmod u=rw,go= "$HOME/.ssh/id_rsa" "$HOME/.ssh/authorized_keys"
-    chmod u=rw,go=r "$HOME/.ssh/id_rsa.pub"
-    touch ~/.bzfs_keys_done
+    cat -- "$HOME/.ssh/id_rsa.pub" >> "$HOME/.ssh/authorized_keys"
+    chmod -- u=rw,go= "$HOME/.ssh/id_rsa" "$HOME/.ssh/authorized_keys"
+    chmod -- u=rw,go=r "$HOME/.ssh/id_rsa.pub"
+    touch -- ~/.bzfs_keys_done
 fi

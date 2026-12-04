@@ -34,7 +34,8 @@ Pin: release n=focal
 Pin-Priority: 700
 EOF
 
-script_dir="$(dirname "$(realpath "$0")")"
+script_path="$(realpath "$0")"
+script_dir="$(dirname "$script_path")"
 "${script_dir}/apt-get-update-with-retries.sh"
 
 echo "=== Installing zfs-0.8.x packages ==="

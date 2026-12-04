@@ -28,7 +28,11 @@ fi
 echo "Now using TMPDIR: $TMPDIR"
 echo "Now using bzfs_test_mode: $bzfs_test_mode"
 
-cd "$(dirname "$(realpath "$0")")"
+script_path="$0"
+[[ "$script_path" != -* ]] || script_path="./$script_path"
+script_path="$(realpath "$script_path")"
+script_dir="$(dirname "$script_path")"
+cd "$script_dir"
 export PYTHON_LAZY_IMPORTS=normal  # PEP 810
 
 # see https://coverage.readthedocs.io/

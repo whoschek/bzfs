@@ -29,4 +29,5 @@ runs:
         zstd --version
         pv --version | head -n 1
         mbuffer --version |& head -n 1
-        command -v sh | xargs ls -l
+        sh_path=$(command -v sh)
+        ls -l -- "$sh_path"

@@ -19,7 +19,8 @@
 
 # shellcheck source=/dev/null
 set -e
-script_dir="$(dirname "$(realpath "$0")")"
+script_path="$(realpath "$0")"
+script_dir="$(dirname "$script_path")"
 repo_root="$(dirname "$script_dir")"
 cd "$repo_root"
 

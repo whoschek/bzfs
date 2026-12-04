@@ -20,7 +20,11 @@
 
 # shellcheck disable=SC2154
 set -e
-cd "$(dirname "$(realpath "${BASH_SOURCE[0]}")")"
+script_path="${BASH_SOURCE[0]}"
+[[ "$script_path" != -* ]] || script_path="./$script_path"
+script_path="$(realpath "$script_path")"
+script_dir="$(dirname "$script_path")"
+cd "$script_dir"
 echo "Running tests on $bzfs_test_remote_userhost:$bzfs_test_remote_path ..."
 
 die() {
@@ -29,7 +33,7 @@ die() {
 }
 
 case "$bzfs_test_remote_userhost" in
-    "" | -* | *[![:alnum:]_.@-]*) die "invalid bzfs_test_remote_userhost: $bzfs_test_remote_userhost" ;;
+    "" | -* | *@-* | *[![:alnum:]_.@-]*) die "invalid bzfs_test_remote_userhost: $bzfs_test_remote_userhost" ;;
 esac
 case "$bzfs_test_remote_path" in
     "" | -* | /* | *[![:alnum:]/_-]*) die "invalid bzfs_test_remote_path: $bzfs_test_remote_path" ;;
@@ -54,11 +58,11 @@ esac
 flags="-oServerAliveInterval=0 -x -T"
 rsync -a --delete --exclude=.venv --exclude=.git/hooks --compress-choice=zstd --compress-level=1 -e \
     "ssh -i $bzfs_test_remote_private_key -p $bzfs_test_ssh_port $flags" \
-    ./ \
+    -- ./ \
     "$bzfs_test_remote_userhost:$bzfs_test_remote_path"
 
 # shellcheck disable=SC2086
-ssh -i "$bzfs_test_remote_private_key" -p "$bzfs_test_ssh_port" $flags "$bzfs_test_remote_userhost" \
+ssh -i "$bzfs_test_remote_private_key" -p "$bzfs_test_ssh_port" $flags -- "$bzfs_test_remote_userhost" \
     "bzfs_test_ssh_port=$bzfs_test_ssh_port" \
     "bzfs_test_mode=$bzfs_test_mode" \
     "bzfs_test_names=$bzfs_test_names" \

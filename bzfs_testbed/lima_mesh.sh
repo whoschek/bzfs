@@ -41,11 +41,11 @@ if [[ ${#lima_mesh_vm_names[@]} -gt 1 ]]; then
     # fetch public keys of matching VMs
     lima_mesh_public_keys=()
     for lima_mesh_vm_name in "${lima_mesh_vm_names[@]}"; do
-        if [[ "$(limactl list --tty=false --format='{{.Status}}' "$lima_mesh_vm_name")" != "Running" ]]; then
+        if [[ "$(limactl list --tty=false --format='{{.Status}}' -- "$lima_mesh_vm_name")" != "Running" ]]; then
             echo "ERROR: LIMA_MESH_VMS matched a VM that is not running: $lima_mesh_vm_name" >&2
             exit 1
         fi
-        lima_mesh_public_key="$(limactl shell --tty=false --workdir="$LIMA_WORKDIR" "$lima_mesh_vm_name" -- bash -lc 'cat ~/.ssh/id_rsa.pub' | tr -d '\r\n')"
+        lima_mesh_public_key="$(limactl shell --tty=false --workdir="$LIMA_WORKDIR" -- "$lima_mesh_vm_name" bash -lc 'cat -- ~/.ssh/id_rsa.pub' | tr -d '\r\n')"
         lima_mesh_public_keys+=("$lima_mesh_public_key")
     done
 
@@ -60,13 +60,13 @@ if [[ ${#lima_mesh_vm_names[@]} -gt 1 ]]; then
                 continue
             fi
             source_ssh_alias_args+=("$target_vm_name" "lima-${target_vm_name}.internal")  # lima:user-v2 network enables VM-to-VM connectivity
-            limactl shell --tty=false --workdir="$LIMA_WORKDIR" "$target_vm_name" -- bash -s -- "$source_public_key" << 'EOF'
+            limactl shell --tty=false --workdir="$LIMA_WORKDIR" -- "$target_vm_name" bash -s -- "$source_public_key" << 'EOF'
 set -eo pipefail
 source_public_key="$1"
-mkdir -p "$HOME/.ssh"
-chmod u=rwx,go= "$HOME/.ssh"
-touch "$HOME/.ssh/authorized_keys"
-chmod u=rw,go= "$HOME/.ssh/authorized_keys"
+mkdir -p -- "$HOME/.ssh"
+chmod -- u=rwx,go= "$HOME/.ssh"
+touch -- "$HOME/.ssh/authorized_keys"
+chmod -- u=rw,go= "$HOME/.ssh/authorized_keys"
 if ! grep -Fqx -- "$source_public_key" "$HOME/.ssh/authorized_keys"; then  # append public key if it isn't already present
     printf '%s\n' "$source_public_key" >> "$HOME/.ssh/authorized_keys"
 fi
@@ -74,23 +74,23 @@ EOF
         done
 
         # make it so that, on each matching VM, `ssh <vm_name>` connects to that other VM, via ~/.ssh/config aliases.
-        limactl shell --tty=false --workdir="$LIMA_WORKDIR" "$source_vm_name" -- bash -s -- "${source_ssh_alias_args[@]}" << 'EOF'
+        limactl shell --tty=false --workdir="$LIMA_WORKDIR" -- "$source_vm_name" bash -s -- "${source_ssh_alias_args[@]}" << 'EOF'
 set -eo pipefail
-mkdir -p "$HOME/.ssh"
-chmod u=rwx,go= "$HOME/.ssh"
-touch "$HOME/.ssh/config"
-chmod u=rw,go= "$HOME/.ssh/config"
+mkdir -p -- "$HOME/.ssh"
+chmod -- u=rwx,go= "$HOME/.ssh"
+touch -- "$HOME/.ssh/config"
+chmod -- u=rw,go= "$HOME/.ssh/config"
 mesh_config_path="$HOME/.ssh/config.bzfs-lima-mesh"
 include_line="Include ~/.ssh/config.bzfs-lima-mesh"
-sed -i '\|^Include ~/.ssh/config.bzfs-lima-mesh$|d' "$HOME/.ssh/config"  # remove existing Include line before reinserting
+sed -i -- '\|^Include ~/.ssh/config.bzfs-lima-mesh$|d' "$HOME/.ssh/config"  # remove existing Include line before reinserting
 if [[ ! -s "$HOME/.ssh/config" ]]; then
     printf '%s\n' "$include_line" > "$HOME/.ssh/config"  # empty file case
 else
-    sed -i "1i$include_line" "$HOME/.ssh/config"  # prepend Include line to ensure global scope (a no-op on empty file)
+    sed -i -- "1i$include_line" "$HOME/.ssh/config"  # prepend Include line to ensure global scope (a no-op on empty file)
 fi
-rm -f "$mesh_config_path"
-touch "$mesh_config_path"
-chmod u=rw,go= "$mesh_config_path"
+rm -f -- "$mesh_config_path"
+touch -- "$mesh_config_path"
+chmod -- u=rw,go= "$mesh_config_path"
 while [[ "$#" -gt 0 ]]; do
     target_vm_name="$1"
     target_hostname="$2"
@@ -114,8 +114,8 @@ for source_vm_name in "${lima_mesh_vm_names[@]}"; do
         if [[ "$source_vm_name" == "$target_vm_name" ]]; then
             continue
         fi
-        limactl shell --tty=false --workdir="$LIMA_WORKDIR" "$source_vm_name" -- ssh -n -oBatchMode=yes "$target_vm_name" true
-        target_hostname="$(limactl shell --tty=false --workdir="$LIMA_WORKDIR" "$source_vm_name" -- ssh -n -oBatchMode=yes "$target_vm_name" hostname)"
+        limactl shell --tty=false --workdir="$LIMA_WORKDIR" -- "$source_vm_name" ssh -n -oBatchMode=yes -- "$target_vm_name" true
+        target_hostname="$(limactl shell --tty=false --workdir="$LIMA_WORKDIR" -- "$source_vm_name" ssh -n -oBatchMode=yes -- "$target_vm_name" hostname)"
         if [[ "$target_hostname" != "$target_vm_name" ]]; then
             echo "ERROR: Mesh hostname verification failed: source=$source_vm_name target=$target_vm_name got=$target_hostname" >&2
             exit 1

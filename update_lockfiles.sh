@@ -7,7 +7,9 @@
 
 # shellcheck source=/dev/null
 set -e
-cd "$(dirname "$(realpath "$0")")"
+script_path="$(realpath "$0")"
+script_dir="$(dirname "$script_path")"
+cd "$script_dir"
 python3 -m venv .venv
 . .venv/bin/activate
 . ./preinstall_dev.sh
@@ -16,4 +18,4 @@ uv pip compile --extra=dev --generate-hashes --universal --python-version=3.9 --
 echo
 echo "========================================================================"
 echo "git diff for lock file changes:"
-git --no-pager diff requirements*.txt
+git --no-pager diff -- requirements*.txt

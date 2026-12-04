@@ -32,14 +32,14 @@ if [ "$PV_VERSION" != "-" ]; then
     echo "pv ${PV_VERSION} is being installed with French localization ..."
     sudo apt-get -y install build-essential autopoint autoconf
     WORKDIR=$(mktemp -d)
-    cd "$WORKDIR"
+    cd -- "$WORKDIR"
     if [[ "$PV_VERSION" == git:* ]]; then
         git_ref="${PV_VERSION#git:}"  # strip 'git:' prefix
-        git clone --branch="$git_ref" "$GIT_REPO"
+        git clone --branch="$git_ref" -- "$GIT_REPO"
         cd pv
     else
         PV_URL="https://www.ivarch.com/programs/sources/pv-${PV_VERSION}.tar.gz"
-        curl -fsSL --retry 999 --retry-delay 1 --retry-max-time 60 --retry-all-errors -O "${PV_URL}"
+        curl -fsSL --retry 999 --retry-delay 1 --retry-max-time 60 --retry-all-errors -O -- "${PV_URL}"
         tar xzf "pv-${PV_VERSION}.tar.gz"
         cd "pv-${PV_VERSION}"
     fi

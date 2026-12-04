@@ -41,7 +41,7 @@ jobs:
           ./update_lockfiles.sh
       - name: Notify user
         run: |
-          if git diff --quiet requirements*.txt; then
+          if git diff --quiet -- requirements*.txt; then
             {
               echo "## Lock files are up to date"
               echo
@@ -61,7 +61,7 @@ jobs:
               echo
               echo "========================================================================"
               echo "git diff for lock file changes:"
-              git --no-pager diff requirements*.txt
+              git --no-pager diff -- requirements*.txt
             } >> "$GITHUB_STEP_SUMMARY"
             echo "::warning::Consider refreshing lock files. Review the regenerated diff before deciding whether to push lockfile changes."
             exit 1

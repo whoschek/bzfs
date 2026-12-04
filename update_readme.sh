@@ -4,7 +4,9 @@
 # Prerequisites: See AGENTS.md section "How to Set up the Environment"
 
 set -e
-cd "$(dirname "$(realpath "${BASH_SOURCE[0]}")")"
+script_path="$(realpath "${BASH_SOURCE[0]}")"
+script_dir="$(dirname "$script_path")"
+cd "$script_dir"
 
 python3 -m bzfs_main.util.markdown_from_argparse --readme=README.md --module=bzfs_main.bzfs
 python3 -m bzfs_main.util.markdown_from_argparse --readme=README_bzfs_jobrunner.md --module=bzfs_main.bzfs_jobrunner

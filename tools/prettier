@@ -16,7 +16,8 @@
 
 # Runs the `prettier` formatter CLI as part of pre-commit; see https://github.com/prettier/prettier
 set -e
-script_dir="$(dirname "$(realpath "$0")")"
+script_path="$(realpath "$0")"
+script_dir="$(dirname "$script_path")"
 repo_root="$(dirname "$script_dir")"
 package_name='prettier'
 package_version='3.10.1'

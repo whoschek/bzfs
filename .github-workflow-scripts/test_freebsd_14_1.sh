@@ -28,11 +28,11 @@ mbuffer --version | head -n 1
 command -v sh | xargs ls -l
 sudo sh -c 'command -v sh | xargs ls -l'
 
-mkdir -p "$HOME/.ssh"
-rm -f "$HOME/.ssh/testid_rsa" "$HOME/.ssh/testid_rsa.pub"
+mkdir -p -- "$HOME/.ssh"
+rm -f -- "$HOME/.ssh/testid_rsa" "$HOME/.ssh/testid_rsa.pub"
 ssh-keygen -t rsa -f "$HOME/.ssh/testid_rsa" -q -N ""  # create private key and public key
-cat "$HOME/.ssh/testid_rsa.pub" >> "$HOME/.ssh/authorized_keys"
-ls -al "$HOME" "$HOME/.ssh/testid_rsa"
+cat -- "$HOME/.ssh/testid_rsa.pub" >> "$HOME/.ssh/authorized_keys"
+ls -al -- "$HOME" "$HOME/.ssh/testid_rsa"
 
 cat /etc/shells
 my_user=root
@@ -57,7 +57,7 @@ pw useradd "$tuser" -d "$thome" -m
 echo "$tuser ALL=NOPASSWD:$(command -v zfs),$(command -v zpool),$(command -v dd)" >> /usr/local/etc/sudoers
 
 mkdir -p "$thome/.ssh"
-cp -p "$HOME/.ssh/testid_rsa" "$HOME/.ssh/testid_rsa.pub" "$HOME/.ssh/authorized_keys" "$thome/.ssh/"
+cp -p -- "$HOME/.ssh/testid_rsa" "$HOME/.ssh/testid_rsa.pub" "$HOME/.ssh/authorized_keys" "$thome/.ssh/"
 chmod go-rwx "$thome/.ssh/authorized_keys"
 chown -R "$tuser" "$thome/.ssh"
 cp -R . "$thome/bzfs"
@@ -71,5 +71,6 @@ chsh -s /bin/sh $my_user
 echo "Default shell of $my_user after change:"
 getent passwd $my_user | cut -d: -f7
 
-sudo -u $tuser sh -c "cd $thome/bzfs; bzfs_test_mode=$bzfs_test_mode bzfs_test_no_run_quietly=$bzfs_test_no_run_quietly ./test.sh"
+sudo -u "$tuser" -- env bzfs_test_mode="$bzfs_test_mode" bzfs_test_no_run_quietly="$bzfs_test_no_run_quietly" \
+    "$thome/bzfs/test.sh"
 echo "bzfs-testrun-success"
