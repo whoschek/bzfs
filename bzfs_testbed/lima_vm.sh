@@ -211,7 +211,7 @@ elif command -v apt-get > /dev/null 2>&1; then  # Ubuntu
         fi
         # Ensure just-installed DKMS module is actually the loaded kernel module, and userland has same ZFS version as kernel
         sudo systemctl stop zfs-zed.service || { sleep 1; sudo systemctl stop zfs-zed.service; }
-        sudo modprobe --remove zfs
+        sudo modprobe -r zfs
         sudo modprobe zfs
         sudo systemctl start zfs-zed.service
     elif [[ "$LIMA_ZFS_VERSION" =~ ^tag:zfs-[0-9]+\.[0-9]+\.[0-9]+.*$ ]]; then
@@ -263,8 +263,8 @@ elif command -v apt-get > /dev/null 2>&1; then  # Ubuntu
     # sudo apt-get -y install time linux-tools-generic strace bpftrace
     # sudo apt-get -y install npm bubblewrap; sudo npm install -g @openai/codex  # codex --yolo -c model_reasoning_effort=high
 
-    mkdir -p --mode=u=rwx,go= -- "$HOME/.ssh"
-    mkdir -p --mode=u=rwx,go= -- "$HOME/.ssh/bzfs"
+    mkdir -p -m u=rwx,go= -- "$HOME/.ssh"
+    mkdir -p -m u=rwx,go= -- "$HOME/.ssh/bzfs"
     if [[ ! -f ~/.bzfs_keys_done ]]; then
         rm -f -- "$HOME/.ssh/id_rsa" "$HOME/.ssh/id_rsa.pub"
         ssh-keygen -t rsa -f "$HOME/.ssh/id_rsa" -q -N ""  # create private key and public key

@@ -92,9 +92,9 @@ if [[ "$ZFS_VERSION" != "none" ]]; then
 fi
 
 # shellcheck disable=SC2174
-mkdir -p --mode=u=rwx,go= -- "$HOME/.ssh"
+mkdir -p -m u=rwx,go= -- "$HOME/.ssh"
 # shellcheck disable=SC2174
-mkdir -p --mode=u=rwx,go= -- "$HOME/.ssh/bzfs"
+mkdir -p -m u=rwx,go= -- "$HOME/.ssh/bzfs"
 if [[ ! -f ~/.bzfs_keys_done ]]; then
     rm -f -- "$HOME/.ssh/id_rsa" "$HOME/.ssh/id_rsa.pub"
     ssh-keygen -t rsa -f "$HOME/.ssh/id_rsa" -q -N "" # create private key and public key

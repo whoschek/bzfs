@@ -110,10 +110,15 @@ prepare_container_host_home() {
     sudo sed -i -- 's#/etc/ssh#/etc/hpnssh#g' "$etc_hpnssh_volume_source/sshd_config"  # change /etc/ssh to /etc/hpnssh
 
     for sshd_config in "$etc_ssh_volume_source/sshd_config" "$etc_hpnssh_volume_source/sshd_config"; do
-        sudo sed -i -E -- '/^[[:space:]]*#?[[:space:]]*Port[[:space:]]+[0-9]+/Id' "$sshd_config"  # remove existing ports
+        sudo sed -i -E -- '/^[[:space:]]*#?[[:space:]]*[Pp][Oo][Rr][Tt][[:space:]]+[0-9]+/d' "$sshd_config"  # remove existing ports
         sudo sed -i -E -- 's|^([[:space:]]*)Include([[:space:]]+)|\1# Include\2|I' "$sshd_config"  # comment out Include directives
         # comment out any non-comment line that contains a PasswordAuthentication directive unless it says 'no'
-        sudo sed -i -E -- '/^[[:space:]]*#/!{/PasswordAuthentication/I{/^PasswordAuthentication no$/I! s/^/# /;}}' "$sshd_config"
+        sudo sed -i -E \
+            -e '/^[[:space:]]*#/b' \
+            -e 's/^PasswordAuthentication no$/&/I;t' \
+            -e 's/PasswordAuthentication/&/I;T' \
+            -e 's/^/# /' \
+            -- "$sshd_config"
         sudo sed -i -- '1i PubkeyAuthentication yes' "$sshd_config"  # prepend explicit pubkey auth directive
         sudo sed -i -- '1i PermitRootLogin no' "$sshd_config"  # prepend strict safe directive
         sudo sed -i -- '1i KbdInteractiveAuthentication no' "$sshd_config"  # prepend strict safe directive
