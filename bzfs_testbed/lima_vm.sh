@@ -266,9 +266,10 @@ elif command -v apt-get > /dev/null 2>&1; then  # Ubuntu
     mkdir -p -m u=rwx,go= -- "$HOME/.ssh"
     mkdir -p -m u=rwx,go= -- "$HOME/.ssh/bzfs"
     if [[ ! -f ~/.bzfs_keys_done ]]; then
-        rm -f -- "$HOME/.ssh/id_rsa" "$HOME/.ssh/id_rsa.pub"
-        ssh-keygen -t rsa -f "$HOME/.ssh/id_rsa" -q -N ""  # create private key and public key
-        cat -- "$HOME/.ssh/id_rsa.pub" >> "$HOME/.ssh/authorized_keys"
+        rm -f -- "$HOME/.ssh/testbzfs_id_ecdsa" "$HOME/.ssh/testbzfs_id_ecdsa.pub"
+        ssh-keygen -t ecdsa -b 384 -f "$HOME/.ssh/testbzfs_id_ecdsa" -q -N ""  # create private key and public key
+        cat -- "$HOME/.ssh/testbzfs_id_ecdsa.pub" >> "$HOME/.ssh/authorized_keys"
+        ln -sfT -- testbzfs_id_ecdsa ~/.ssh/id_ecdsa  # `ssh -F none` looks for the key under its standard name
         touch -- ~/.bzfs_keys_done
     fi
 else
@@ -360,7 +361,7 @@ if false; then
     export bzfs_test_remote_userhost=127.0.0.1  # 127.0.0.1:$LIMA_SSH_PORT is the guest VM
     export bzfs_test_remote_path=mybzfs
     export bzfs_test_ssh_port="$LIMA_SSH_PORT"  # 127.0.0.1:$LIMA_SSH_PORT is the guest VM
-    export bzfs_test_remote_private_key=~/.ssh/id_rsa_mylimavm  # change this to your preferred key
+    export bzfs_test_remote_private_key=~/.ssh/testbzfs_id_ecdsa_mylimavm  # change this to your preferred key
     export bzfs_test_mode=smoke
     export bzfs_test_no_run_quietly=false  # for AI agents; print test output only for failed tests; prevent polluting the context window with token noise
     # export bzfs_test_no_run_quietly=true # for humans; print all test output even during successful tests

@@ -437,6 +437,16 @@ on the testbed, which also works out of the box.
 
 # Testing Locally
 
+The SSH integration tests use a dedicated ECDSA key pair. The Lima testbed sets it up automatically. On a fresh
+test VM that you provision yourself in other ways, run these commands once as the test user.
+
+```bash
+ssh-keygen -t ecdsa -b 384 -f ~/.ssh/testbzfs_id_ecdsa -q -N ""  # create private key and public key
+cat ~/.ssh/testbzfs_id_ecdsa.pub >> ~/.ssh/authorized_keys
+chmod go-rwx ~/.ssh/authorized_keys
+ln -s testbzfs_id_ecdsa ~/.ssh/id_ecdsa  # lets integration tests using `ssh -F none` find the key
+```
+
 ```bash
 # Check prerequisites
 zfs --version                      # verify ZFS is installed

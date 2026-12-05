@@ -470,8 +470,8 @@ jobs:
 
           echo "Now running tests as root user"
           sudo mkdir -p /root/.ssh
-          sudo cp -a -- "$HOME/.ssh/id_rsa" "$HOME/.ssh/id_rsa.pub" /root/.ssh/
-          cat -- "$HOME/.ssh/id_rsa.pub" | sudo tee -a /root/.ssh/authorized_keys > /dev/null
+          sudo cp -a -- "$HOME/.ssh/testbzfs_id_ecdsa" "$HOME/.ssh/testbzfs_id_ecdsa.pub" /root/.ssh/
+          cat -- "$HOME/.ssh/testbzfs_id_ecdsa.pub" | sudo tee -a /root/.ssh/authorized_keys > /dev/null
           sudo bzfs_test_mode="$bzfs_test_mode" ./test.sh
       - name: Run tests and generate code coverage
         run: |

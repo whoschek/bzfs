@@ -45,7 +45,7 @@ if [[ ${#lima_mesh_vm_names[@]} -gt 1 ]]; then
             echo "ERROR: LIMA_MESH_VMS matched a VM that is not running: $lima_mesh_vm_name" >&2
             exit 1
         fi
-        lima_mesh_public_key="$(limactl shell --tty=false --workdir="$LIMA_WORKDIR" -- "$lima_mesh_vm_name" bash -lc 'cat -- ~/.ssh/id_rsa.pub' | tr -d '\r\n')"
+        lima_mesh_public_key="$(limactl shell --tty=false --workdir="$LIMA_WORKDIR" -- "$lima_mesh_vm_name" bash -lc 'cat -- ~/.ssh/testbzfs_id_ecdsa.pub' | tr -d '\r\n')"
         lima_mesh_public_keys+=("$lima_mesh_public_key")
     done
 

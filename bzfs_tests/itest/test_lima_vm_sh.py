@@ -359,7 +359,8 @@ class TestLimaVmScript(unittest.TestCase):
     def _get_vm_public_key(self, vm_name: str) -> str:
         """Returns the VM SSH public key and fails when missing."""
         result = self._run_limactl(
-            ["shell", "--tty=false", "--workdir=/", vm_name, "--", "bash", "-lc", "cat ~/.ssh/id_rsa.pub"], check=False
+            ["shell", "--tty=false", "--workdir=/", vm_name, "--", "bash", "-lc", "cat ~/.ssh/testbzfs_id_ecdsa.pub"],
+            check=False,
         )
         self.assertEqual(0, result.returncode, msg=f"stdout:\n{result.stdout}\n\nstderr:\n{result.stderr}")
         public_key = result.stdout.strip()
@@ -486,14 +487,8 @@ class TestLimaVmScript(unittest.TestCase):
     def _docker_smoke_ssh_client_setup_script(self) -> str:
         """Returns bash that locates a usable SSH identity and defines `good_ssh`."""
         return r"""
-            identity_file=""
-            for candidate in "$HOME"/.ssh/id_ed25519 "$HOME"/.ssh/id_rsa "$HOME"/.ssh/id_ecdsa "$HOME"/.ssh/id_dsa; do
-                if [[ -f "$candidate" && -f "$candidate.pub" ]]; then
-                    identity_file="$candidate"
-                    break
-                fi
-            done
-            if [[ -z "$identity_file" ]]; then
+            identity_file="$HOME/.ssh/testbzfs_id_ecdsa"
+            if [[ ! -f "$identity_file" || ! -f "$identity_file.pub" ]]; then
                 echo "ERROR: Failed to locate a usable SSH identity file" >&2
                 exit 1
             fi

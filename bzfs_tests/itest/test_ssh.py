@@ -18,7 +18,6 @@ from __future__ import (
     annotations,
 )
 import os
-import platform
 import pwd
 import subprocess
 import time
@@ -51,7 +50,6 @@ from bzfs_main.util.connection import (
     create_simple_miniremote,
 )
 from bzfs_main.util.utils import (
-    get_home_directory,
     getenv_any,
     human_readable_duration,
 )
@@ -60,6 +58,7 @@ from bzfs_tests.itest import (
 )
 from bzfs_tests.itest.ibase import (
     SSH_CONFIG_FILE,
+    SSH_PRIVATE_KEY_FILE,
     SSH_PROGRAM,
     IntegrationTestCase,
 )
@@ -91,16 +90,7 @@ class TestSSHLatency(IntegrationTestCase):
         ssh_opts_list = list(p.src.ssh_extra_opts) + ["-oStrictHostKeyChecking=no"]
         assert p.src.ssh_exit_on_shutdown_socket_dir
         ssh_opts_list += ["-S", os.path.join(p.src.ssh_exit_on_shutdown_socket_dir, "bzfs_test_ssh_socket")]
-        ssh_opts_list += ["-p", _PORT]
-
-        private_key_file2 = os.path.join(get_home_directory(), ".ssh", "testid_rsa")
-        src_private_key2 = ["-i", private_key_file2]
-        private_key_file = os.path.join(get_home_directory(), ".ssh", "id_rsa")
-        src_private_key = ["-i", private_key_file]
-        if platform.system() == "Linux":
-            ssh_opts_list += src_private_key
-        else:
-            ssh_opts_list += src_private_key2
+        ssh_opts_list += ["-p", _PORT, "-i", SSH_PRIVATE_KEY_FILE]
         ssh_opts = " ".join(ssh_opts_list)
         memory_hog: str = "x" * 1_000
         # memory_hog: str = "x" * 1_000_000_000

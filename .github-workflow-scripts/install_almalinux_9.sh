@@ -96,10 +96,11 @@ mkdir -p -m u=rwx,go= -- "$HOME/.ssh"
 # shellcheck disable=SC2174
 mkdir -p -m u=rwx,go= -- "$HOME/.ssh/bzfs"
 if [[ ! -f ~/.bzfs_keys_done ]]; then
-    rm -f -- "$HOME/.ssh/id_rsa" "$HOME/.ssh/id_rsa.pub"
-    ssh-keygen -t rsa -f "$HOME/.ssh/id_rsa" -q -N "" # create private key and public key
-    cat -- "$HOME/.ssh/id_rsa.pub" >> "$HOME/.ssh/authorized_keys"
-    chmod -- u=rw,go= "$HOME/.ssh/id_rsa" "$HOME/.ssh/authorized_keys"
-    chmod -- u=rw,go=r "$HOME/.ssh/id_rsa.pub"
+    rm -f -- "$HOME/.ssh/testbzfs_id_ecdsa" "$HOME/.ssh/testbzfs_id_ecdsa.pub"
+    ssh-keygen -t ecdsa -b 384 -f "$HOME/.ssh/testbzfs_id_ecdsa" -q -N "" # create private key and public key
+    cat -- "$HOME/.ssh/testbzfs_id_ecdsa.pub" >> "$HOME/.ssh/authorized_keys"
+    ln -sfT -- testbzfs_id_ecdsa ~/.ssh/id_ecdsa  # `ssh -F none` looks for the key under its standard name
+    chmod -- u=rw,go= "$HOME/.ssh/testbzfs_id_ecdsa" "$HOME/.ssh/authorized_keys"
+    chmod -- u=rw,go=r "$HOME/.ssh/testbzfs_id_ecdsa.pub"
     touch -- ~/.bzfs_keys_done
 fi

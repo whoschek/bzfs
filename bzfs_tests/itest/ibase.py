@@ -127,6 +127,7 @@ os.close(ZFS_ENCRYPTIONK_KEY_FD)
 KEYLOCATION: Final[str] = f"file://{ZFS_ENCRYPTION_KEY}"
 
 SSH_CONFIG_FILE: Final[str] = os.path.join(get_home_directory(), ".ssh", "test_bzfs_ssh_config")
+SSH_PRIVATE_KEY_FILE: Final[str] = os.path.join(get_home_directory(), ".ssh", "testbzfs_id_ecdsa")
 RNG: Final[random.Random] = random.Random(12345)
 
 SSH_PROGRAM: Final[str] = cast(str, getenv_any("test_ssh_program", "ssh"))  # also works with "hpnssh"
@@ -189,11 +190,9 @@ class IntegrationTestCase(ParametrizedTestCase):
             self.assertIsNotNone(features)
             # print(f"test zpool features: {features}", file=sys.stderr)
 
-        private_key_file = "id_rsa" if platform.system() == "Linux" else "testid_rsa"
-        private_key_file = os.path.join(os.path.dirname(SSH_CONFIG_FILE), private_key_file)
         fallback = "Fallback=no" if SSH_PROGRAM == "hpnssh" else ""  # see https://www.psc.edu/hpn-ssh-home/hpn-readme/
         ssh_config_str = (
-            f"IdentityFile {private_key_file}\n"
+            f"IdentityFile {SSH_PRIVATE_KEY_FILE}\n"
             "StrictHostKeyChecking=no\n"
             f"{fallback}\n"
             f"Host {SRC_HOST_ALIAS}\n"
