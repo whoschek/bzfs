@@ -27,6 +27,7 @@ import tempfile
 import threading
 import time
 import unittest
+import venv
 from collections.abc import (
     Callable,
     Generator,
@@ -791,6 +792,26 @@ class TestAdditionalHelpers(AbstractTestCase):
         args = self.argparser_parse_args(["src", "dst"])
         bzfs.run_main(args=args, sys_argv=["p"])
         mock_run_main.assert_called_once_with(args, ["p"], None)
+
+    def test_launchers_accept_dash_prefixed_paths(self) -> None:
+        """A dash-prefixed symlink must launch bzfs even when the interpreter has no installed copy."""
+        with tempfile.TemporaryDirectory() as tmpdir:
+            venv.create(tmpdir, symlinks=True)
+            env = dict(os.environ, BZFS_UV_PYTHON="", PATH=f"{tmpdir}/bin:{os.environ['PATH']}")
+            for launcher in ("bzfs", "bzfs_jobrunner"):
+                with self.subTest(launcher=launcher):
+                    name = f"-{launcher} link"
+                    os.symlink(os.path.join(os.path.dirname(bzfs.__file__), launcher), os.path.join(tmpdir, name))
+                    result = subprocess.run(
+                        ["bash", "--", name, "--version"],
+                        cwd=tmpdir,
+                        env=env,
+                        capture_output=True,
+                        text=True,
+                        check=False,
+                    )
+                    self.assertEqual(0, result.returncode, result.stderr)
+                    self.assertTrue(result.stdout.startswith(f"{launcher}-"), result.stdout)
 
 
 #############################################################################

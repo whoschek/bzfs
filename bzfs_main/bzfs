@@ -15,7 +15,11 @@
 # limitations under the License.
 
 set -e
-PYTHONPATH="$(dirname "$(dirname "$(realpath "$0")")")"
+script_path="$0"
+[[ "$script_path" != -* ]] || script_path="./$script_path"
+script_path="$(realpath "$script_path")"
+package_dir="$(dirname "$script_path")"
+PYTHONPATH="$(dirname "$package_dir")"
 export PYTHONPATH
 export PYTHONSAFEPATH=1
 export PYTHONNOUSERSITE=1
@@ -23,9 +27,9 @@ export PYTHONOPTIMIZE=""
 export PYTHON_LAZY_IMPORTS="${PYTHON_LAZY_IMPORTS:-all}"  # PEP 810
 python_exe=python3
 if [[ "${BZFS_UV_PYTHON:-}" != "" ]]; then  # e.g. '3' or '3.14' or '3.14.5'
-    if ! python_exe="$(uv python find --no-project --managed-python "$BZFS_UV_PYTHON" 2> /dev/null)"; then
-        uv python install --no-bin --no-registry --no-progress --color=never "$BZFS_UV_PYTHON"
-        python_exe="$(uv python find --no-project --managed-python "$BZFS_UV_PYTHON")"
+    if ! python_exe="$(uv python find --no-project --managed-python -- "$BZFS_UV_PYTHON" 2> /dev/null)"; then
+        uv python install --no-bin --no-registry --no-progress --color=never -- "$BZFS_UV_PYTHON"
+        python_exe="$(uv python find --no-project --managed-python -- "$BZFS_UV_PYTHON")"
     fi < /dev/null
 fi
 exec "$python_exe" -m bzfs_main.bzfs ${1+"$@"}
