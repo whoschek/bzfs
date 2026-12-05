@@ -21,13 +21,13 @@ import contextlib
 import logging
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
 import threading
 import time
 import unittest
-import venv
 from collections.abc import (
     Callable,
     Generator,
@@ -39,6 +39,9 @@ from datetime import (
 )
 from itertools import (
     combinations,
+)
+from pathlib import (
+    Path,
 )
 from typing import (
     cast,
@@ -794,24 +797,33 @@ class TestAdditionalHelpers(AbstractTestCase):
         mock_run_main.assert_called_once_with(args, ["p"], None)
 
     def test_launchers_accept_dash_prefixed_paths(self) -> None:
-        """A dash-prefixed symlink must launch bzfs even when the interpreter has no installed copy."""
+        """Either launcher can be invoked through a symlink whose name starts with a dash and contains spaces."""
         with tempfile.TemporaryDirectory() as tmpdir:
-            venv.create(tmpdir, symlinks=True)
-            env = dict(os.environ, BZFS_UV_PYTHON="", PATH=f"{tmpdir}/bin:{os.environ['PATH']}")
+            package = Path(tmpdir) / "checkout" / "bzfs_main"
+            package.mkdir(parents=True)
+            (package / "__init__.py").touch()
+            env = dict(os.environ, BZFS_UV_PYTHON="", PYTHONPATH="")
             for launcher in ("bzfs", "bzfs_jobrunner"):
                 with self.subTest(launcher=launcher):
+                    # Copy the extensionless Bash launcher so the symlink resolves into the temporary checkout.
+                    shutil.copyfile(Path(bzfs.__file__).with_name(launcher), package / launcher)
+                    # Its sibling .py module prints distinctive output so the test can tell which copy ran.
+                    (package / f"{launcher}.py").write_text(
+                        "import sys; print(__spec__.name, *sys.argv[1:])", encoding="utf-8"
+                    )
                     name = f"-{launcher} link"
-                    os.symlink(os.path.join(os.path.dirname(bzfs.__file__), launcher), os.path.join(tmpdir, name))
+                    (Path(tmpdir) / name).symlink_to(package / launcher)
                     result = subprocess.run(
                         ["bash", "--", name, "--version"],
                         cwd=tmpdir,
                         env=env,
+                        stdin=subprocess.DEVNULL,
                         capture_output=True,
                         text=True,
                         check=False,
                     )
                     self.assertEqual(0, result.returncode, result.stderr)
-                    self.assertTrue(result.stdout.startswith(f"{launcher}-"), result.stdout)
+                    self.assertEqual(f"bzfs_main.{launcher} --version\n", result.stdout)
 
 
 #############################################################################
