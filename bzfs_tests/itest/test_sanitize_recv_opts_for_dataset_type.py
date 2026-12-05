@@ -299,6 +299,7 @@ class SanitizeRecvOptsForDatasetTypeTestCase(IntegrationTestCase):
         cmd = f"set -o pipefail; {shlex.join(send_argv)} | {shlex.join(recv_argv)}"
         process = subprocess.run(
             ["bash", "-lc", cmd],
+            stdin=subprocess.DEVNULL,
             check=False,
             text=True,
             capture_output=True,
@@ -329,7 +330,11 @@ class SanitizeRecvOptsForDatasetTypeTestCase(IntegrationTestCase):
             if not dataset_exists(dataset):
                 return
             process = subprocess.run(
-                SUDO_CMD + ["zfs", "destroy", "-r", "-f", dataset], check=False, text=True, capture_output=True
+                SUDO_CMD + ["zfs", "destroy", "-r", "-f", dataset],
+                stdin=subprocess.DEVNULL,
+                check=False,
+                text=True,
+                capture_output=True,
             )
             if process.returncode == 0:
                 return

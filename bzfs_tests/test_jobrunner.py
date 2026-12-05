@@ -1435,12 +1435,12 @@ class TestScopedTerminationInProcess(AbstractTestCase):
         def fake_worker(cmd: list[str], timeout_secs: float | None) -> int:
             # Simulate subjob execution without invoking bzfs parser
             if "srcA" in cmd:
-                p = subprocess.Popen(["sleep", "1"])  # Child that should survive
+                p = subprocess.Popen(["sleep", "1"], stdin=DEVNULL)  # Child that should survive
                 children["A"] = p
                 time.sleep(0.05)  # brief overlap to ensure concurrency without slowing the suite
                 return 0
             if "srcB" in cmd:
-                p = subprocess.Popen(["sleep", "1"])  # Child that should be terminated
+                p = subprocess.Popen(["sleep", "1"], stdin=DEVNULL)  # Child that should be terminated
                 children["B"] = p
                 # kill B to emulate a failing subjob, which should trigger termination of B's children, not trigger killing A
                 p.kill()

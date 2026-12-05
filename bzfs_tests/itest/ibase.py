@@ -47,6 +47,7 @@ from pathlib import (
     Path,
 )
 from subprocess import (
+    DEVNULL,
     PIPE,
 )
 from typing import (
@@ -570,7 +571,7 @@ class IntegrationTestCase(ParametrizedTestCase):
         c = INJECT_DST_PIPE_FAIL_KBYTES
         cmd = ["sh", "-c", f"{send} | dd bs=1024 count={c} 2>/dev/null | sudo -n zfs receive -v -F -u -s {dst_dataset}"]
         try:
-            subprocess.run(cmd, stdout=PIPE, stderr=PIPE, text=True, check=True)
+            subprocess.run(cmd, stdin=DEVNULL, stdout=PIPE, stderr=PIPE, text=True, check=True)
         except subprocess.CalledProcessError as e:
             logging.getLogger(__name__).warning(f"generate_recv_resume_token stdout: {e.stdout}")
             self.assertIn("Partially received snapshot is saved", e.stderr)
@@ -609,7 +610,7 @@ class IntegrationTestCase(ParametrizedTestCase):
                 send_cmd += ["-i", f"{src_root_dataset}@{from_snapshot}"]
             send_cmd.append(f"{src_root_dataset}@{to_snapshot}")
             with stream_path.open("wb") as stream_file:
-                subprocess.run(send_cmd, stdout=stream_file, stderr=PIPE, check=True)
+                subprocess.run(send_cmd, stdin=DEVNULL, stdout=stream_file, stderr=PIPE, check=True)
             stream = stream_path.read_bytes()
             stream_size = len(stream)
             target_offset = stream.rfind(target_marker)
@@ -660,7 +661,7 @@ class IntegrationTestCase(ParametrizedTestCase):
         if from_snapshot is not None:
             send_cmd += ["-i", f"{src_root_dataset}@{from_snapshot}"]
         send_cmd.append(f"{src_root_dataset}@{to_snapshot}")
-        send = subprocess.Popen(send_cmd, stdout=PIPE, stderr=PIPE)
+        send = subprocess.Popen(send_cmd, stdin=DEVNULL, stdout=PIPE, stderr=PIPE)
         assert send.stdout is not None
         head = subprocess.Popen(["head", "-c", str(cutoff)], stdin=send.stdout, stdout=PIPE, stderr=PIPE)
         send.stdout.close()
@@ -818,7 +819,7 @@ def is_pv_at_most_1_10_5() -> bool:
 
 def pv_version() -> str:
     """Example pv 1.8.5 -> 1.8.5."""
-    lines = subprocess.run(["pv", "--version"], capture_output=True, text=True, check=True).stdout
+    lines = subprocess.run(["pv", "--version"], stdin=DEVNULL, capture_output=True, text=True, check=True).stdout
     assert lines
     assert lines.startswith("pv")
     line = lines.splitlines()[0]

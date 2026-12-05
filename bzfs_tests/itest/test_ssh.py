@@ -220,7 +220,9 @@ class TestSSHMasterIntermittentFailure(IntegrationTestCase):
             conn = pool.get_connection()
             job = create_simple_minijob(timeout_duration_secs=20.0)
             # Initial command: should create a master and succeed.
-            proc1 = conn.run_ssh_command(["echo", "one"], job=job, stdout=PIPE, stderr=PIPE, text=True, check=True)
+            proc1 = conn.run_ssh_command(
+                ["echo", "one"], job=job, stdin=DEVNULL, stdout=PIPE, stderr=PIPE, text=True, check=True
+            )
             self.assertEqual("one\n", proc1.stdout)
 
             ssh_cmd = conn.ssh_cmd
@@ -228,30 +230,34 @@ class TestSSHMasterIntermittentFailure(IntegrationTestCase):
             exit_cmd = (ssh_cmd[0], "-O", "exit", *ssh_cmd[1:])
 
             # Confirm master is running.
-            check_proc1 = subprocess.run(check_cmd, stdout=PIPE, stderr=PIPE, text=True, check=False)
+            check_proc1 = subprocess.run(check_cmd, stdin=DEVNULL, stdout=PIPE, stderr=PIPE, text=True, check=False)
             self.assertEqual(0, check_proc1.returncode, check_proc1.stderr)
             self.assertIn("Master running", check_proc1.stderr)
 
             # Kill the master to simulate an intermittent failure.
-            subprocess.run(exit_cmd, stdout=PIPE, stderr=PIPE, text=True, check=False)
-            check_proc2 = subprocess.run(check_cmd, stdout=PIPE, stderr=PIPE, text=True, check=False)
+            subprocess.run(exit_cmd, stdin=DEVNULL, stdout=PIPE, stderr=PIPE, text=True, check=False)
+            check_proc2 = subprocess.run(check_cmd, stdin=DEVNULL, stdout=PIPE, stderr=PIPE, text=True, check=False)
             self.assertNotEqual(0, check_proc2.returncode)
             self.assertIn("Control socket connect", check_proc2.stderr)
 
             last_refresh_before = conn._last_refresh_time
             with patch.object(conn, "_is_ssh_control_socket_usable", return_value=True):
                 # Simulate a detection failure: refresh takes the fast path, ssh falls back to direct connection and succeeds.
-                proc2 = conn.run_ssh_command(["echo", "two"], job=job, stdout=PIPE, stderr=PIPE, text=True, check=True)
+                proc2 = conn.run_ssh_command(
+                    ["echo", "two"], job=job, stdin=DEVNULL, stdout=PIPE, stderr=PIPE, text=True, check=True
+                )
                 self.assertEqual("two\n", proc2.stdout)
-                check_proc3 = subprocess.run(check_cmd, stdout=PIPE, stderr=PIPE, text=True, check=False)
+                check_proc3 = subprocess.run(check_cmd, stdin=DEVNULL, stdout=PIPE, stderr=PIPE, text=True, check=False)
                 self.assertNotEqual(0, check_proc3.returncode)  # assert master is not running
 
                 # Wait long enough so that a subsequent refresh performs -O check and recreates the master.
                 time.sleep(remote.ssh_control_persist_secs - remote.ssh_control_persist_margin_secs + 1)
 
-                proc3 = conn.run_ssh_command(["echo", "three"], job=job, stdout=PIPE, stderr=PIPE, text=True, check=True)
+                proc3 = conn.run_ssh_command(
+                    ["echo", "three"], job=job, stdin=DEVNULL, stdout=PIPE, stderr=PIPE, text=True, check=True
+                )
                 self.assertEqual("three\n", proc3.stdout)
-            check_proc4 = subprocess.run(check_cmd, stdout=PIPE, stderr=PIPE, text=True, check=False)
+            check_proc4 = subprocess.run(check_cmd, stdin=DEVNULL, stdout=PIPE, stderr=PIPE, text=True, check=False)
             self.assertEqual(0, check_proc4.returncode, check_proc4.stderr)
             self.assertIn("Master running", check_proc4.stderr)
             self.assertGreater(conn._last_refresh_time, last_refresh_before)
@@ -264,10 +270,16 @@ class TestSSHMasterIntermittentFailure(IntegrationTestCase):
             with open(socket_path, "w", encoding="utf-8"):
                 pass
             proc4 = conn.run_ssh_command(
-                ["echo", "four-after-stale-socket-file"], job=job, stdout=PIPE, stderr=PIPE, text=True, check=True
+                ["echo", "four-after-stale-socket-file"],
+                job=job,
+                stdin=DEVNULL,
+                stdout=PIPE,
+                stderr=PIPE,
+                text=True,
+                check=True,
             )
             self.assertEqual("four-after-stale-socket-file\n", proc4.stdout)
-            check_proc5 = subprocess.run(check_cmd, stdout=PIPE, stderr=PIPE, text=True, check=False)
+            check_proc5 = subprocess.run(check_cmd, stdin=DEVNULL, stdout=PIPE, stderr=PIPE, text=True, check=False)
             self.assertEqual(0, check_proc5.returncode, check_proc5.stderr)
         finally:
             pool.shutdown()

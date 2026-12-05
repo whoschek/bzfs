@@ -276,6 +276,7 @@ class TestLimaVmScript(unittest.TestCase):
             check=False,
             cwd=self.repo_root,
             env=env,
+            stdin=subprocess.DEVNULL,
             text=True,
             capture_output=True,
         )
@@ -403,6 +404,7 @@ class TestLimaVmScript(unittest.TestCase):
                 check=False,
                 cwd=self.repo_root,
                 env=env,
+                stdin=subprocess.DEVNULL,
                 text=True,
                 stdout=log_file,
                 stderr=subprocess.STDOUT,
@@ -415,7 +417,7 @@ class TestLimaVmScript(unittest.TestCase):
 
     def _run_limactl(self, args: list[str], check: bool) -> subprocess.CompletedProcess[str]:
         """Runs limactl with captured output for deterministic test assertions."""
-        return subprocess.run(["limactl"] + args, check=check, text=True, capture_output=True)
+        return subprocess.run(["limactl"] + args, stdin=subprocess.DEVNULL, check=check, text=True, capture_output=True)
 
     def test_docker_smoke(self) -> None:
         """Exercises docker helper smoke flow: up, shell, runjob, monitor, fail2ban, and down."""

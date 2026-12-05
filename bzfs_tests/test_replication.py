@@ -351,7 +351,7 @@ class TestQuoting(AbstractTestCase):
             )
 
         remote_cmd = shlex.split(src_pipe)[0]
-        proc = subprocess.run(["sh", "-c", remote_cmd], capture_output=True, text=True, check=True)
+        proc = subprocess.run(["sh", "-c", remote_cmd], stdin=subprocess.DEVNULL, capture_output=True, text=True, check=True)
         result = json.loads(proc.stdout.strip())
         self.assertEqual([payload], result["argv"])
         self.assertEqual(payload, result["stdin"])

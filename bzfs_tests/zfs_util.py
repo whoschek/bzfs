@@ -398,7 +398,9 @@ def zfs_version() -> str:
         # on Linux, 'zfs --version' returns with zero status and prints the correct info
         # on FreeBSD, 'zfs --version' always prints the same (correct) info as Linux, but nonetheless sometimes
         # returns with non-zero status (sometimes = if the zfs kernel module is not loaded)
-        lines = subprocess.run(["zfs", "--version"], capture_output=True, text=True, check=True).stdout
+        lines = subprocess.run(
+            ["zfs", "--version"], stdin=subprocess.DEVNULL, capture_output=True, text=True, check=True
+        ).stdout
         assert lines
     except subprocess.CalledProcessError as e:
         stderr: str = stderr_to_str(e.stderr)
@@ -426,6 +428,6 @@ def is_version_at_least(version_str: str, min_version_str: str) -> bool:
 
 
 def run_cmd(cmd: Sequence[str], splitlines: bool = True) -> list[str] | str:
-    stdout = subprocess.run(cmd, stdout=subprocess.PIPE, text=True, check=True).stdout
+    stdout = subprocess.run(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, text=True, check=True).stdout
     assert stdout is not None
     return stdout.splitlines() if splitlines else stdout[0:-1]  # omit trailing newline char

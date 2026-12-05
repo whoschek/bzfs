@@ -799,7 +799,9 @@ class TestQuoting(AbstractTestCase):
     @staticmethod
     def _sh_roundtrip(arg: str) -> str:
         quoted = dquote(arg)
-        return subprocess.run(["sh", "-c", f"printf %s {quoted}"], stdout=subprocess.PIPE, text=True, check=True).stdout
+        return subprocess.run(
+            ["sh", "-c", f"printf %s {quoted}"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, text=True, check=True
+        ).stdout
 
     @staticmethod
     def _nested_sh_roundtrip(arg: str) -> str:
@@ -812,7 +814,9 @@ class TestQuoting(AbstractTestCase):
         recv_cmd: list[str] = [sys.executable, "-c", "import sys; print(sys.argv[-1])", arg]
         recv_cmd_str: str = shlex.join(recv_cmd)
         script: str = dquote(recv_cmd_str)
-        stdout: str = subprocess.run(["sh", "-c", f"sh -c {script}"], stdout=subprocess.PIPE, text=True, check=True).stdout
+        stdout: str = subprocess.run(
+            ["sh", "-c", f"sh -c {script}"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, text=True, check=True
+        ).stdout
         return stdout.rstrip("\n")
 
     def test_dquote_backslash_before_quote(self) -> None:

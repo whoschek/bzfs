@@ -122,7 +122,7 @@ class TestHelperFunctions(unittest.TestCase):
             f" LC_ALL=C pv {self.default_opts} --size 16K --name=275GiB --force 2> {pv_file} >/dev/null"
         )
         try:
-            subprocess.run(cmd, shell=True, check=True)
+            subprocess.run(cmd, shell=True, stdin=subprocess.DEVNULL, check=True)
             num_bytes = count_num_bytes_transferred_by_zfs_send(pv_file)
             # print("pv_log_file: " + "\n".join(tail(pv_file, 10)))
             self.assertTrue(tail(pv_file, n=10)[-1].lstrip().startswith("275GiB: 16.0KiB"))

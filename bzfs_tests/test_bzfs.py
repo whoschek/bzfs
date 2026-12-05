@@ -766,7 +766,12 @@ class TestAdditionalHelpers(AbstractTestCase):
         with tempfile.NamedTemporaryFile(prefix="bzfs-logs-") as log_file:
             cmd = [sys.executable, "-m", "bzfs_main.bzfs", "--log-dir", log_file.name, "--dryrun=send", "src", "dst"]
             result = subprocess.run(
-                cmd, capture_output=True, text=True, check=False, env=dict(os.environ, PYTHON_COLORS="0")
+                cmd,
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                text=True,
+                check=False,
+                env=dict(os.environ, PYTHON_COLORS="0"),
             )
             self.assertEqual(DIE_STATUS, result.returncode, result.stderr)
             self.assertRegex(result.stderr, rf"(?m)^FileExistsError: .*: {re.escape(repr(log_file.name))}$")
@@ -785,7 +790,7 @@ class TestAdditionalHelpers(AbstractTestCase):
             ]:
                 with self.subTest(option=option, value=value):
                     cmd = [sys.executable, "-m", "bzfs_main.bzfs", "--dryrun=send", f"{option}={value}", "src", "dst"]
-                    result = subprocess.run(cmd, capture_output=True, text=True, check=False)
+                    result = subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True, check=False)
                     self.assertEqual(DIE_STATUS, result.returncode, result.stderr)
                     self.assertIn(f"{option}: {reason}", result.stderr)
                     self.assertTrue(result.stderr.endswith("\n"), repr(result.stderr))
@@ -2444,7 +2449,9 @@ class TestTerminationEventBehavior(AbstractTestCase):
 
         start = time.monotonic()
         with self.assertRaises(subprocess.TimeoutExpired):
-            sp.subprocess_run(["sleep", "1"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=2.0)
+            sp.subprocess_run(
+                ["sleep", "1"], timeout=2.0, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE
+            )
         elapsed = time.monotonic() - start
 
         # We should not wait anywhere near the full timeout; allow generous slack for slow environments.
@@ -2459,8 +2466,8 @@ class TestPerJobTermination(AbstractTestCase):
     def test_scoped_termination_kills_only_registered_children(self) -> None:
         job = bzfs.Job()
         # Start two child processes; track only one with the job
-        with job.subprocesses.popen_and_track(["sleep", "1"]) as p1:
-            p2 = subprocess.Popen(["sleep", "1"])
+        with job.subprocesses.popen_and_track(["sleep", "1"], stdin=subprocess.DEVNULL) as p1:
+            p2 = subprocess.Popen(["sleep", "1"], stdin=subprocess.DEVNULL)
             try:
                 self.assertIsNone(p1.poll())
                 self.assertIsNone(p2.poll())

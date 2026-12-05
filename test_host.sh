@@ -62,7 +62,7 @@ rsync -a --delete --exclude=.venv --exclude=.git/hooks --compress-choice=zstd --
     "$bzfs_test_remote_userhost:$bzfs_test_remote_path"
 
 # shellcheck disable=SC2086
-ssh -i "$bzfs_test_remote_private_key" -p "$bzfs_test_ssh_port" $flags -- "$bzfs_test_remote_userhost" \
+ssh -n -i "$bzfs_test_remote_private_key" -p "$bzfs_test_ssh_port" $flags -- "$bzfs_test_remote_userhost" \
     "bzfs_test_ssh_port=$bzfs_test_ssh_port" \
     "bzfs_test_mode=$bzfs_test_mode" \
     "bzfs_test_names=$bzfs_test_names" \

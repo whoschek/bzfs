@@ -120,6 +120,7 @@ class TestRemotePathValidation(unittest.TestCase):
                 check=False,
                 cwd=self.repo_root,
                 env=env,
+                stdin=subprocess.DEVNULL,
                 text=True,
                 capture_output=True,
             )

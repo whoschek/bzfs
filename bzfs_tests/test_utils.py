@@ -1323,7 +1323,12 @@ class TestNonblockingFileLock(unittest.TestCase):
         with utils.nonblocking_file_lock(str(self.path)) as acquired:
             self.assertTrue(acquired)
             result = subprocess.run(
-                [sys.executable, "-c", script, str(self.path)], capture_output=True, text=True, timeout=2, check=False
+                [sys.executable, "-c", script, str(self.path)],
+                stdin=DEVNULL,
+                capture_output=True,
+                text=True,
+                timeout=2,
+                check=False,
             )
             self.assertEqual(0, result.returncode, result.stderr)
             self.assertEqual("False\n", result.stdout)
@@ -1361,7 +1366,12 @@ class TestNonblockingFileLock(unittest.TestCase):
             "    os._exit(0 if acquired else 1)\n"
         )
         result = subprocess.run(
-            [sys.executable, "-c", script, str(self.path)], capture_output=True, text=True, timeout=2, check=False
+            [sys.executable, "-c", script, str(self.path)],
+            stdin=DEVNULL,
+            capture_output=True,
+            text=True,
+            timeout=2,
+            check=False,
         )
         self.assertEqual(0, result.returncode, result.stderr)
         self.assertTrue(self.path.exists())
@@ -1871,7 +1881,7 @@ class TestSubprocessRun(unittest.TestCase):
 
     def test_timeout_expired(self) -> None:
         with self.assertRaises(subprocess.TimeoutExpired) as context:
-            subprocess_run(["sleep", "1"], timeout=0.01, stdout=PIPE, stderr=PIPE)
+            subprocess_run(["sleep", "1"], timeout=0.01, stdin=DEVNULL, stdout=PIPE, stderr=PIPE)
         self.assertIsInstance(context.exception, subprocess.TimeoutExpired)
         self.assertEqual(["sleep", "1"], context.exception.cmd)
 
@@ -1886,7 +1896,7 @@ class TestSubprocessRun(unittest.TestCase):
             thread = threading.Thread(target=send_sigint_to_sleep_cli)
             thread.start()
             with self.assertRaises(KeyboardInterrupt):
-                subprocess_run(["sleep", "1"])
+                subprocess_run(["sleep", "1"], stdin=DEVNULL)
             thread.join()
         finally:
             signal.signal(signal.SIGINT, old_handler)  # restore original signal handler
@@ -1915,7 +1925,7 @@ class TestSubprocessRunWithSubprocesses(unittest.TestCase):
         sp = Subprocesses()
         with patch("bzfs_main.util.utils.terminate_process_subtree") as mock_term:
             with self.assertRaises(subprocess.TimeoutExpired):
-                subprocess_run(["sleep", "1"], timeout=0.01, stdout=PIPE, stderr=PIPE, subprocesses=sp)
+                subprocess_run(["sleep", "1"], timeout=0.01, stdin=DEVNULL, stdout=PIPE, stderr=PIPE, subprocesses=sp)
             self.assertTrue(mock_term.called)
         # Ensure no PIDs remain tracked after timeout
         self.assertEqual({}, sp._child_pids)
@@ -1927,7 +1937,7 @@ class TestSubprocessRunWithSubprocesses(unittest.TestCase):
 
         def run_sleep() -> None:
             nonlocal result
-            result = sp.subprocess_run(["sleep", "5"], stdout=PIPE, stderr=PIPE)
+            result = sp.subprocess_run(["sleep", "5"], stdin=DEVNULL, stdout=PIPE, stderr=PIPE)
 
         t = threading.Thread(target=run_sleep)
         t.start()
@@ -2025,7 +2035,7 @@ class TestSubprocessRunWithSubprocesses(unittest.TestCase):
         termination_event.set()
         start = time.monotonic()
         with self.assertRaises(subprocess.TimeoutExpired):
-            sp.subprocess_run(["sleep", "1"], stdout=PIPE, stderr=PIPE, timeout=2.0)
+            sp.subprocess_run(["sleep", "1"], timeout=2.0, stdin=DEVNULL, stdout=PIPE, stderr=PIPE)
         elapsed = time.monotonic() - start
         self.assertLess(elapsed, 0.75, f"unexpected slow termination_event handling: {elapsed:.3f}s")
         self.assertEqual({}, sp._child_pids)
@@ -2084,7 +2094,9 @@ class TestSubprocessRunLogging(unittest.TestCase):
         log, handler = self._make_logger()
         with patch("bzfs_main.util.utils.time.monotonic_ns", side_effect=[0, 12_350_000]):
             with self.assertRaises(subprocess.TimeoutExpired):
-                subprocess_run(["sleep", "1"], timeout=0.01, stdout=PIPE, stderr=PIPE, log=log, loglevel=logging.INFO)
+                subprocess_run(
+                    ["sleep", "1"], timeout=0.01, stdin=DEVNULL, stdout=PIPE, stderr=PIPE, log=log, loglevel=logging.INFO
+                )
         # 12.35 is not exactly representable in binary; formatting with one decimal may yield 12.3
         self.assertEqual(["Executed [timeout] [12.3ms]: sleep 1"], handler.records)
 
@@ -2107,7 +2119,7 @@ class TestSubprocessRunLogging(unittest.TestCase):
         log2, handler2 = self._make_logger()
         with patch("bzfs_main.util.utils.time.monotonic_ns", side_effect=[0, 1_500_000]):
             result2 = subprocess_run(
-                args="  echo foo", shell=True, stdout=PIPE, stderr=PIPE, log=log2, loglevel=logging.INFO
+                args="  echo foo", shell=True, stdin=DEVNULL, stdout=PIPE, stderr=PIPE, log=log2, loglevel=logging.INFO
             )
         self.assertEqual(0, result2.returncode)
         self.assertEqual(["Executed [success] [1.5ms]:   echo foo"], handler2.records)
@@ -2178,7 +2190,7 @@ class TestTerminateProcessSubtree(unittest.TestCase):
         except PermissionError:
             self.skipTest("ps not permitted/available in this sandboxed environment")
 
-        child = subprocess.Popen(["sleep", "1"])
+        child = subprocess.Popen(["sleep", "1"], stdin=DEVNULL)
         self.children.append(child)
         time.sleep(0.1)
         descendants = _get_descendant_processes([os.getpid()])
@@ -2218,7 +2230,7 @@ class TestTerminateProcessSubtree(unittest.TestCase):
         except PermissionError:
             self.skipTest("ps not permitted/available in this sandboxed environment")
 
-        child = subprocess.Popen(["sleep", "1"])
+        child = subprocess.Popen(["sleep", "1"], stdin=DEVNULL)
         self.children.append(child)
         time.sleep(0.1)
         self.assertIsNone(child.poll(), "Child process should be running before termination")

@@ -1976,7 +1976,7 @@ class LocalTestCase(IntegrationTestCase):
         if port is not None:
             cmd += ["-p", port]
         cmd += ["127.0.0.1", "sh", "-c", script]
-        completed = subprocess.run(cmd, capture_output=True, text=True, check=True)
+        completed = subprocess.run(cmd, stdin=DEVNULL, capture_output=True, text=True, check=True)
         self.assertEqual(prop_arg, completed.stdout.rstrip("\n"))
 
     @staticmethod
@@ -3492,6 +3492,7 @@ class LocalTestCase(IntegrationTestCase):
 
         decoded = subprocess.run(
             SUDO_CMD + ["zfs", "send", "-n", "-v", "-t", token],
+            stdin=DEVNULL,
             stdout=PIPE,
             stderr=PIPE,
             text=True,
@@ -3499,7 +3500,7 @@ class LocalTestCase(IntegrationTestCase):
         )
         self.assertIn(f"toname = {src_target}@{snapshot_tag}", decoded.stdout + decoded.stderr)
 
-        send = subprocess.Popen(SUDO_CMD + ["zfs", "send", "-t", token], stdout=PIPE, stderr=PIPE)
+        send = subprocess.Popen(SUDO_CMD + ["zfs", "send", "-t", token], stdin=DEVNULL, stdout=PIPE, stderr=PIPE)
         assert send.stdout is not None
         recv = subprocess.run(
             SUDO_CMD + ["zfs", "receive", "-F", "-u", "-s", target_dst],
@@ -3791,6 +3792,7 @@ class LocalTestCase(IntegrationTestCase):
         token = self.assert_receive_resume_token(dst_dataset, exists=True)
         decode_result = subprocess.run(
             SUDO_CMD + ["zfs", "send", "-n", "-v", "-t", token],
+            stdin=DEVNULL,
             stdout=PIPE,
             stderr=PIPE,
             text=True,
@@ -3837,6 +3839,7 @@ class LocalTestCase(IntegrationTestCase):
         token = self.assert_receive_resume_token(dst_dataset, exists=True)
         decode_result = subprocess.run(
             SUDO_CMD + ["zfs", "send", "-n", "-v", "-t", token],
+            stdin=DEVNULL,
             stdout=PIPE,
             stderr=PIPE,
             text=True,
@@ -3882,6 +3885,7 @@ class LocalTestCase(IntegrationTestCase):
         token = self.assert_receive_resume_token(dst_dataset, exists=True)
         decode_result = subprocess.run(
             SUDO_CMD + ["zfs", "send", "-n", "-v", "-t", token],
+            stdin=DEVNULL,
             stdout=PIPE,
             stderr=PIPE,
             text=True,
@@ -3952,6 +3956,7 @@ class LocalTestCase(IntegrationTestCase):
         token = self.assert_receive_resume_token(dst_dataset, exists=True)
         decode_result = subprocess.run(
             SUDO_CMD + ["zfs", "send", "-n", "-v", "-t", token],
+            stdin=DEVNULL,
             stdout=PIPE,
             stderr=PIPE,
             text=True,
@@ -3967,6 +3972,7 @@ class LocalTestCase(IntegrationTestCase):
             self.assertEqual("unavailable", dataset_property(dst_dataset, "keystatus"))
             subprocess.run(
                 SUDO_CMD + ["zfs", "load-key", "-L", ibase.KEYLOCATION, dst_dataset],
+                stdin=DEVNULL,
                 stdout=PIPE,
                 stderr=PIPE,
                 text=True,
@@ -4019,6 +4025,7 @@ class LocalTestCase(IntegrationTestCase):
         token = self.assert_receive_resume_token(dst_dataset, exists=True)
         decode_result = subprocess.run(
             SUDO_CMD + ["zfs", "send", "-n", "-v", "-t", token],
+            stdin=DEVNULL,
             stdout=PIPE,
             stderr=PIPE,
             text=True,
@@ -6612,7 +6619,7 @@ class LocalTestCase(IntegrationTestCase):
             ]
             for flags in ([], ["--spawn-process-per-job"]):
                 with self.subTest(flags=flags):
-                    result = subprocess.run(cmd + flags, capture_output=True, text=True, check=False)
+                    result = subprocess.run(cmd + flags, stdin=DEVNULL, capture_output=True, text=True, check=False)
                     self.assertEqual(DIE_STATUS, result.returncode, msg=result.stderr)
                     self.assertIn("FileExistsError", result.stderr)
                     self.assertIn(log_file.name, result.stderr)
@@ -6653,5 +6660,5 @@ class LocalTestCase(IntegrationTestCase):
                     cmd += ["--root-dataset-pairs"]
                     for root_dataset in root_datasets:
                         cmd += [root_dataset, DUMMY_DATASET]
-                    result = subprocess.run(cmd, capture_output=True, text=True, check=False)
+                    result = subprocess.run(cmd, stdin=DEVNULL, capture_output=True, text=True, check=False)
                     self.assertEqual(expected_returncode, result.returncode, msg=result.stdout + result.stderr)
