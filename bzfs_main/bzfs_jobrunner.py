@@ -1165,7 +1165,7 @@ class Job:
             return 0
 
         cmd = list(self.job_process_prefix) + cmd
-        with self.subprocesses.popen_and_track(cmd, stdin=subprocess.DEVNULL, text=True, env=self.spawn_process_env) as proc:
+        with self.subprocesses.popen_and_track(cmd, stdin=DEVNULL, text=True, env=self.spawn_process_env) as proc:
             try:
                 if self.termination_event.is_set():
                     timeout_secs = 1.0 if timeout_secs is None else timeout_secs
