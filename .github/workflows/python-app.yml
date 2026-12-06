@@ -145,7 +145,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Run zizmor check
-        uses: zizmorcore/zizmor-action@45d7276c9ca790aabd705e31ca99c6185c3e76dd # aka v0.8.1
+        uses: zizmorcore/zizmor-action@1b4550e929643b8b26a62303c6bd64814271a4f1 # aka v0.9.2
         with:
           version: "1.32.0"
           advanced-security: false
@@ -623,7 +623,7 @@ jobs:
           persist-credentials: false
       - name: Run tests for iteration ${{ matrix.iteration }} of ${{ env.NUM_RUNS }}
         id: test
-        uses: &vmactions_freebsd_vm vmactions/freebsd-vm@c46abacb49f09938ca4e1702d15d836285d694cc # aka v1.5.9; see https://github.com/vmactions/freebsd-vm
+        uses: &vmactions_freebsd_vm vmactions/freebsd-vm@811efaaac0668df8bfb8308c3ec997b5ab50037b # aka v1.5.9; see https://github.com/vmactions/freebsd-vm
         with:
           release: "15.1"
           envs: "bzfs_test_mode bzfs_test_no_run_quietly"
