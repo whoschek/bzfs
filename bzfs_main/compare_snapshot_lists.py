@@ -147,10 +147,13 @@ def run_compare_snapshot_lists(job: Job, src_datasets: list[str], dst_datasets: 
         """Splits/groups snapshot stream into distinct datasets, sorts by GUID within a dataset such that any two snapshots
         with the same GUID will lie adjacent to each other during the upcoming phase that merges src snapshots and dst
         snapshots."""
+        previous_dataset: str = ""
         list_bookmarks: bool = p.use_bookmark and r.location == "src" and are_bookmarks_enabled(p, r)
         # streaming group by dataset name (consumes constant memory only)
         for dataset, group in itertools.groupby(sorted_itr, key=_dataset_name):
             assert binary_search(sorted_datasets, dataset) >= 0
+            assert dataset > previous_dataset, dataset  # dataset names are sorted and distinct
+            previous_dataset = dataset
             snapshots: list[str] = list(group)  # fetch all snapshots of current dataset, e.g. dataset=tank1/src/foo
             tmp_bookmarks: list[str] = []
             if list_bookmarks:  # temporary bookmarks bypass include/exclude filters, e.g. name and rank filters

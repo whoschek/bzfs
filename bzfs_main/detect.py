@@ -112,6 +112,7 @@ def detect_available_programs(job: Job) -> None:
             p.connection_pools[loc] = cache_item.connection_pools
             p.available_programs[loc] = cache_item.available_programs
             p.zpool_features[loc] = cache_item.zpool_features
+            assert r.pool
             if time.monotonic_ns() - cache_item.timestamp_nanos < p.remote_conf_cache_ttl_nanos:
                 if r.pool in cache_item.zpool_features:
                     continue  # cache hit, skip remote detection
@@ -296,7 +297,7 @@ def _detect_available_programs_remote(job: Job, remote: Remote, ssh_user_host: s
         try:
             cmd: list[str] = [p.shell_program, "-c", _find_available_programs(p)]
             stdout = job.run_ssh_command_with_retries(remote, LOG_TRACE, cmd=cmd)
-            available_programs.update(dict.fromkeys(stdout.splitlines(), ""))
+            available_programs = dict.fromkeys(stdout.splitlines(), "") | available_programs
             return available_programs
         except (FileNotFoundError, PermissionError) as e:  # location is local and shell program file was not found
             if e.filename != p.shell_program:
@@ -321,6 +322,7 @@ def _detect_zpool_features(job: Job, remote: Remote, available_programs: dict[st
     features: dict[str, str] = {}
     if is_dummy(r):
         return {}
+    assert r.pool
     if params.zpool_program != DISABLE_PRG and (params.shell_program == DISABLE_PRG or "zpool" in available_programs):
         propnames: list[str] = [
             POOL_GUID,

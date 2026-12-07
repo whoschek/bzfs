@@ -459,8 +459,7 @@ class TestDetectAvailablePrograms(AbstractTestCase):
         p = self.make_params(args=args)
         job = bzfs.Job()
         job.params = p
-        p.src = Remote("src", args, p)  # type: ignore[misc]  # cannot assign to final attribute
-        p.dst = Remote("dst", args, p)  # type: ignore[misc]  # cannot assign to final attribute
+        p.src.pool, p.dst.pool = p.root_dataset_pairs[0]
         job.params.available_programs = {"local": {"sh": ""}, "src": {}, "dst": {}}
         job.params.zpool_features = {"src": {}, "dst": {}}
         return job
@@ -486,23 +485,24 @@ class TestDetectAvailablePrograms(AbstractTestCase):
                         detect_available_programs(job)
 
     def test_disable_flags_remove_programs(self) -> None:
-        job = self._setup_job()
-        p = job.params
-        for attr, prog in (
-            ("compression_program", "zstd"),
-            ("mbuffer_program", "mbuffer"),
-            ("ps_program", "ps"),
-            ("pv_program", "pv"),
-            ("shell_program", "sh"),
-            ("sudo_program", "sudo"),
-            ("zpool_program", "zpool"),
+        for option, prog in (
+            ("--compression-program", "zstd"),
+            ("--mbuffer-program", "mbuffer"),
+            ("--ps-program", "ps"),
+            ("--pv-program", "pv"),
+            ("--shell-program", "sh"),
+            ("--sudo-program", "sudo"),
+            ("--zpool-program", "zpool"),
         ):
             with stop_on_failure_subtest(prog=prog):
-                setattr(p, attr, bzfs_main.detect.DISABLE_PRG)
-                p.available_programs = {"local": {prog: ""}, "src": {prog: ""}, "dst": {prog: ""}}
+                job = self._setup_job([f"{option}={bzfs_main.detect.DISABLE_PRG}"])
+                p = job.params
+                p.available_programs["local"] = {prog: ""}
                 with (
-                    patch.object(bzfs_main.detect, "_detect_available_programs_remote"),
-                    patch.object(bzfs_main.detect, "_detect_zpool_features"),
+                    patch.object(
+                        bzfs_main.detect, "_detect_available_programs_remote", side_effect=[{prog: ""}, {prog: ""}]
+                    ),
+                    patch.object(bzfs_main.detect, "_detect_zpool_features", return_value={}),
                 ):
                     detect_available_programs(job)
                 self.assertNotIn(prog, p.available_programs["local"])

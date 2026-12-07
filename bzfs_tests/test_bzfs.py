@@ -1997,6 +1997,25 @@ class TestHandleMinMaxSnapshots(AbstractTestCase):
         ]
         self.assertListEqual(expected_oldest, oldest_calls)
 
+    def test_rejects_noncontiguous_dataset_groups(self) -> None:
+        """A dataset that reappears in the ZFS listing must fail before its latest callback runs again."""
+        job = bzfs.Job()
+        job.params = self.make_params(self.argparser_parse_args(["src", "dst"]))
+        label = SnapshotLabel("bzfs_", "", "", "_daily")
+        lines = [
+            "tank/a@bzfs_2024_daily\t1\t100",
+            "tank/b@bzfs_2024_daily\t2\t200",
+            "tank/a@bzfs_2025_daily\t3\t300",
+        ]
+        latest = MagicMock()
+        with (
+            patch("bzfs_main.bzfs.zfs_list_snapshots_in_parallel", return_value=[lines]),
+            self.assertRaises(AssertionError),
+        ):
+            job.handle_minmax_snapshots(job.params.src, ["tank/a", "tank/b"], [label], fn_latest=latest)
+
+        self.assertEqual(["tank/a", "tank/b"], [call.args[2] for call in latest.call_args_list])
+
     def test_oldest_skip_holds_ignores_held_snapshots(self) -> None:
         """Ensures oldest selection ignores snapshots with user holds when requested."""
 

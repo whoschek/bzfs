@@ -602,6 +602,7 @@ class Job:
             r.ssh_user, r.ssh_host, r.ssh_user_host, r.pool, r.root_dataset = parse_dataset_locator(
                 r.basis_root_dataset, user=r.basis_ssh_user, host=r.basis_ssh_host, port=r.ssh_port
             )
+            assert r.pool and r.root_dataset
             r.sudo, r.use_zfs_delegation = self.sudo_cmd(r.ssh_user_host, r.ssh_user)
             local_addrs = ("",) if self.is_test_mode else ("", "127.0.0.1", "::1")  # ::1 is IPv6 version of loopback address
             remote.is_nonlocal = r.ssh_host not in local_addrs
@@ -1730,6 +1731,7 @@ class Job:
                     extract_fields(line) for line in group
                 )  # perf: sorted() is fast because Powersort is close to O(N) for nearly sorted input, which is our case
                 assert len(snapshots) > 0
+                assert dataset not in datasets_with_snapshots
                 datasets_with_snapshots.add(dataset)
                 snapshot_names: tuple[str, ...] = tuple(snapshot[2] for snapshot in snapshots)
                 year_with_4_digits_regex: re.Pattern[str] = YEAR_WITH_FOUR_DIGITS_REGEX
