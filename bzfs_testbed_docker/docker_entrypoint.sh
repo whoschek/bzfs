@@ -78,8 +78,11 @@ backend = auto
 [sshd]
 enabled = true
 port = ssh,${fail2ban_port}
-logpath = /var/log/sshd.log
-          /var/log/hpnsshd.log
+# sshd -e writes bare messages. Use arrival time and skip old entries in the persistent logs.
+filter = sshd[__prefix_line=]
+datepattern = {NONE}
+logpath = /var/log/sshd.log tail
+          /var/log/hpnsshd.log tail
 bantime = ${fail2ban_bantime}
 maxretry = ${fail2ban_maxretry}
 findtime = ${fail2ban_findtime}

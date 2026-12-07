@@ -495,6 +495,7 @@ class TestLimaVmScript(unittest.TestCase):
 
             ssh_base=(
                 ssh
+                -n
                 -F /dev/null
                 -oBatchMode=yes
                 -oStrictHostKeyChecking=no
@@ -509,8 +510,9 @@ class TestLimaVmScript(unittest.TestCase):
                 -oControlPersist=no
                 -oConnectTimeout=5
                 -p 2222
+                -i "$identity_file"
             )
-            good_ssh=("${ssh_base[@]}" -i "$identity_file" "$USER@127.0.0.1")
+            good_ssh=("${ssh_base[@]}" "$USER@127.0.0.1")
         """
 
     def _start_docker_smoke_container(self, vm_name: str, log_path: str, extra_env: dict[str, str] | None = None) -> None:
@@ -559,14 +561,9 @@ class TestLimaVmScript(unittest.TestCase):
             f"{log_prefix}+check.log",
             r"""
             docker_cli="$(command -v nerdctl || command -v docker)"
-            tmpdir="$(mktemp -d)"
             container_bash() {
                 sudo "$docker_cli" container exec bzfs bash -lc "$1"
             }
-            cleanup() {
-                rm -rf "$tmpdir"
-            }
-            trap cleanup EXIT
 
             container_bash 'fail2ban-client ping'
             container_bash 'fail2ban-client status sshd'
@@ -584,11 +581,10 @@ class TestLimaVmScript(unittest.TestCase):
                 exit 1
             fi
 
-            ssh-keygen -q -t ed25519 -N '' -f "$tmpdir/invalid-key" >/dev/null
-            bad_ssh=("${ssh_base[@]}" -i "$tmpdir/invalid-key" "$USER@127.0.0.1")
+            bad_ssh=("${ssh_base[@]}" "bzfs-no-such-user@127.0.0.1")
             for _ in 1 2 3; do
                 if "${bad_ssh[@]}" true; then
-                    echo "ERROR: Invalid SSH key unexpectedly authenticated" >&2
+                    echo "ERROR: Nonexistent SSH user unexpectedly authenticated" >&2
                     exit 1
                 fi
                 sleep 1
