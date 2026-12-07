@@ -27,6 +27,7 @@ import platform
 import pwd
 import random
 import re
+import shlex
 import shutil
 import subprocess
 import tempfile
@@ -520,7 +521,8 @@ class IntegrationTestCase(ParametrizedTestCase):
         """
         dataset = build(dataset)
         logical_bookmarks: set[tuple[str, str]] = set()
-        lines = cast(list[str], zfs_list([dataset], props=["guid", "name"], types=["bookmark"], max_depth=1))
+        lines = zfs_list([dataset], props=["guid", "name"], types=["bookmark"], max_depth=1)
+        assert isinstance(lines, list)
         for line in lines:
             guid, bookmark = line.split("\t", 1)
             if is_tmp_bookmark(bookmark):
@@ -565,10 +567,14 @@ class IntegrationTestCase(ParametrizedTestCase):
     def generate_recv_resume_token(
         self, from_snapshot: str | None, to_snapshot: str, dst_dataset: str, *, send_program_opts: str = "--raw --compressed"
     ) -> None:
-        snapshot_opts = to_snapshot if not from_snapshot else f"-i {from_snapshot} {to_snapshot}"
-        send = f"sudo -n zfs send -v {send_program_opts} {snapshot_opts}"
+        """Truncate a full or incremental send so the destination retains a receive resume token."""
+        send_opts = shlex.split(send_program_opts)
+        if from_snapshot:
+            send_opts += ["-i", from_snapshot]
+        send = shlex.join(["sudo", "-n", "zfs", "send", "-v", *send_opts, "--", to_snapshot])
+        recv = f"sudo -n zfs receive -v -F -u -s -- {shlex.quote(dst_dataset)}"
         c = INJECT_DST_PIPE_FAIL_KBYTES
-        cmd = ["sh", "-c", f"{send} | dd bs=1024 count={c} 2>/dev/null | sudo -n zfs receive -v -F -u -s {dst_dataset}"]
+        cmd = ["sh", "-c", f"{send} | dd bs=1024 count={c} 2>/dev/null | {recv}"]
         try:
             subprocess.run(cmd, stdin=DEVNULL, stdout=PIPE, stderr=PIPE, text=True, check=True)
         except subprocess.CalledProcessError as e:
@@ -607,7 +613,7 @@ class IntegrationTestCase(ParametrizedTestCase):
             send_cmd = SUDO_CMD + ["zfs", "send", "--raw", "--compressed", "-R"]
             if from_snapshot is not None:
                 send_cmd += ["-i", f"{src_root_dataset}@{from_snapshot}"]
-            send_cmd.append(f"{src_root_dataset}@{to_snapshot}")
+            send_cmd += ["--", f"{src_root_dataset}@{to_snapshot}"]
             with stream_path.open("wb") as stream_file:
                 subprocess.run(send_cmd, stdin=DEVNULL, stdout=stream_file, stderr=PIPE, check=True)
             stream = stream_path.read_bytes()
@@ -615,7 +621,8 @@ class IntegrationTestCase(ParametrizedTestCase):
             target_offset = stream.rfind(target_marker)
             self.assertGreaterEqual(target_offset, 0, f"marker not found in recursive send stream: {target_marker!r}")
 
-            src_datasets = cast(list[str], run_cmd(SUDO_CMD + ["zfs", "list", "-H", "-o", "name", "-r", src_root_dataset]))
+            src_datasets = run_cmd(SUDO_CMD + ["zfs", "list", "-H", "-o", "name", "-r", "--", src_root_dataset])
+            assert isinstance(src_datasets, list)
             offsets: list[int] = []
             for dataset in src_datasets:
                 marker = f"{dataset}@{to_snapshot}".encode()
@@ -659,14 +666,14 @@ class IntegrationTestCase(ParametrizedTestCase):
         send_cmd = SUDO_CMD + ["zfs", "send", "--raw", "--compressed", "-R"]
         if from_snapshot is not None:
             send_cmd += ["-i", f"{src_root_dataset}@{from_snapshot}"]
-        send_cmd.append(f"{src_root_dataset}@{to_snapshot}")
+        send_cmd += ["--", f"{src_root_dataset}@{to_snapshot}"]
         send = subprocess.Popen(send_cmd, stdin=DEVNULL, stdout=PIPE, stderr=PIPE)
         assert send.stdout is not None
         head = subprocess.Popen(["head", "-c", str(cutoff)], stdin=send.stdout, stdout=PIPE, stderr=PIPE)
         send.stdout.close()
         assert head.stdout is not None
         recv = subprocess.Popen(
-            SUDO_CMD + ["zfs", "receive", "-F", "-u", "-s", dst_root_dataset],
+            SUDO_CMD + ["zfs", "receive", "-F", "-u", "-s", "--", dst_root_dataset],
             stdin=head.stdout,
             stdout=PIPE,
             stderr=PIPE,

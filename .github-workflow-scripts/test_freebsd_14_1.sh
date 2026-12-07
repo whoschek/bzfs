@@ -25,8 +25,9 @@ ssh -V
 zstd --version
 pv --version | head -n 1
 mbuffer --version | head -n 1
-command -v sh | xargs ls -l
-sudo sh -c 'command -v sh | xargs ls -l'
+sh_path=$(command -v sh)
+ls -l -- "$sh_path"
+sudo sh -c 'sh_path=$(command -v sh) && ls -l -- "$sh_path"'
 
 mkdir -p -- "$HOME/.ssh"
 rm -f -- "$HOME/.ssh/testbzfs_id_ecdsa" "$HOME/.ssh/testbzfs_id_ecdsa.pub"

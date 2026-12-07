@@ -44,7 +44,7 @@ def set_sudo_cmd(sudo: list[str]) -> None:
 
 def destroy_pool(pool_name: str, force: bool = False) -> None:
     force_flag = ["-f"] if force else []
-    run_cmd(sudo_cmd + ["zpool", "destroy"] + force_flag + [pool_name])
+    run_cmd(sudo_cmd + ["zpool", "destroy"] + force_flag + ["--", pool_name])
 
 
 def destroy(name: str, recursive: bool = False, force: bool = False) -> None:
@@ -53,14 +53,14 @@ def destroy(name: str, recursive: bool = False, force: bool = False) -> None:
         cmd.append("-r")
     if force:
         cmd.append("-f")
-    cmd.append(name)
+    cmd += ["--", name]
     run_cmd(cmd)
 
 
 def destroy_snapshots(dataset: str, snapshots: Sequence[str] = ()) -> None:
     if len(snapshots) == 0:
         return
-    cmd = sudo_cmd + ["zfs", "destroy"]
+    cmd = sudo_cmd + ["zfs", "destroy", "--"]
     cmd += [dataset + "@" + ",".join([snap[snap.find("@") + 1 :] for snap in snapshots])]
     run_cmd(cmd)
 
@@ -88,9 +88,7 @@ def create_volume(
         cmd.append(str(blocksize))
     if props:
         cmd += props
-    cmd.append("-V")
-    cmd.append(str(size))
-    cmd.append(dataset)
+    cmd += ["-V", str(size), "--", dataset]
     run_cmd(cmd)
     return dataset
 
@@ -113,7 +111,7 @@ def create_filesystem_simple(
         cmd += ["-u"]
     if props:
         cmd += props
-    cmd.append(dataset)
+    cmd += ["--", dataset]
     run_cmd(cmd)
     return dataset
 
@@ -161,12 +159,12 @@ def create_filesystem(
 
         if props and i == len(splits) - 1:  # apply props to leaf dataset only, just like 'zfs create -p dataset'
             cmd += props
-        cmd.append(parent)
+        cmd += ["--", parent]
         run_cmd(cmd)
 
         if no_mount and (not zfs_version_is_at_least_2_1_0) and not already_exists:
             # zfs < 2.1.0 does not know the zfs create -u flag, so we manually unmount after dataset creation
-            run_cmd(sudo_cmd + ["zfs", "unmount", parent])
+            run_cmd(sudo_cmd + ["zfs", "unmount", "--", parent])
 
         parent += "/"
     return dataset
@@ -190,7 +188,7 @@ def take_snapshot(
         cmd.append("-r")
     if props:
         cmd += props
-    cmd.append(snapshot)
+    cmd += ["--", snapshot]
     run_cmd(cmd)
     return snapshot
 
@@ -202,7 +200,7 @@ def snapshots(dataset: str, max_depth: int | None = 1) -> list[str]:
 def create_bookmark(dataset: str, snapshot_tag: str, bookmark_tag: str) -> str:
     snapshot = dataset + "@" + snapshot_tag
     bookmark = dataset + "#" + bookmark_tag
-    run_cmd(sudo_cmd + ["zfs", "bookmark", snapshot, bookmark])
+    run_cmd(sudo_cmd + ["zfs", "bookmark", "--", snapshot, bookmark])
     return bookmark
 
 
@@ -274,7 +272,7 @@ def zfs_list(
         cmd.append(",".join(types))
 
     if names:
-        cmd += names
+        cmd += ["--", *names]
 
     return run_cmd(cmd, splitlines=splitlines)
 
@@ -323,7 +321,7 @@ def zfs_get(
         cmd.append(",".join(types))
 
     assert len(props) > 0
-    cmd.append(",".join(props))
+    cmd += ["--", ",".join(props)]
 
     if names:
         cmd += names
@@ -362,7 +360,7 @@ def zfs_inherit(
         cmd.append("-r")
     if revert:
         cmd.append("-S")
-    cmd.append(propname)
+    cmd += ["--", propname]
     if names:
         cmd += names
 

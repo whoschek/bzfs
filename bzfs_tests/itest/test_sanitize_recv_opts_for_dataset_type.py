@@ -268,7 +268,7 @@ class SanitizeRecvOptsForDatasetTypeTestCase(IntegrationTestCase):
         raise AssertionError(f"Failed to determine a valid value for property: {propname}")
 
     def _full_send_argv(self, dataset: str, snapshot_tag: str) -> list[str]:
-        return SUDO_CMD + ["zfs", "send", "--props", "--raw", f"{dataset}@{snapshot_tag}"]
+        return SUDO_CMD + ["zfs", "send", "--props", "--raw", "--", f"{dataset}@{snapshot_tag}"]
 
     def _incremental_send_argv(self, dataset: str, from_snapshot_tag: str, to_snapshot_tag: str) -> list[str]:
         return SUDO_CMD + [
@@ -278,6 +278,7 @@ class SanitizeRecvOptsForDatasetTypeTestCase(IntegrationTestCase):
             "--raw",
             "-i",
             f"{dataset}@{from_snapshot_tag}",
+            "--",
             f"{dataset}@{to_snapshot_tag}",
         ]
 
@@ -286,7 +287,7 @@ class SanitizeRecvOptsForDatasetTypeTestCase(IntegrationTestCase):
         if recv_flag is not None:
             assert recv_arg is not None
             recv_argv += [recv_flag, recv_arg]
-        recv_argv.append(target)
+        recv_argv += ["--", target]
         return recv_argv
 
     def _run_receive_pipeline(

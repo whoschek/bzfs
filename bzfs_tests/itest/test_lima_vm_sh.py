@@ -203,12 +203,12 @@ class TestLimaVmScript(unittest.TestCase):
                             log_path,
                             run_env,
                             f"""
-                            limactl shell --tty=false --workdir=/ {shlex.quote(vm_name)} -- bash -lc 'truncate -s 100M ~/test_pool_smoke'
-                            limactl shell --tty=false --workdir=/ {shlex.quote(vm_name)} -- bash -lc 'sudo zpool create -f test-pool-smoke ~/test_pool_smoke'
-                            limactl shell --tty=false --workdir=/ {shlex.quote(vm_name)} -- bash -lc 'zpool list -H test-pool-smoke | grep -q .'
-                            limactl stop --tty=false {shlex.quote(vm_name)}
-                            limactl start --tty=false {shlex.quote(vm_name)} --timeout=1m
-                            limactl shell --tty=false --workdir=/ {shlex.quote(vm_name)} -- bash -lc 'zpool list -H test-pool-smoke | grep -q .'
+                            limactl shell --tty=false --workdir=/ -- {shlex.quote(vm_name)} bash -lc 'truncate -s 100M -- ~/test_pool_smoke'
+                            limactl shell --tty=false --workdir=/ -- {shlex.quote(vm_name)} bash -lc 'sudo -n zpool create -f -- test-pool-smoke ~/test_pool_smoke'
+                            limactl shell --tty=false --workdir=/ -- {shlex.quote(vm_name)} bash -lc 'zpool list -H -- test-pool-smoke | grep -q -- .'
+                            limactl stop --tty=false -- {shlex.quote(vm_name)}
+                            limactl start --tty=false --timeout=1m -- {shlex.quote(vm_name)}
+                            limactl shell --tty=false --workdir=/ -- {shlex.quote(vm_name)} bash -lc 'zpool list -H -- test-pool-smoke | grep -q -- .'
                             """,
                             log_mode="a",
                         )
@@ -228,7 +228,7 @@ class TestLimaVmScript(unittest.TestCase):
         self.assertEqual("zfs-2.1.5-1ubuntu", _normalize("zfs-2.1.5-1ubuntu6~22.04.6"))  # with LIMA_ZFS_VERSION=""
 
         version_stdout: str = self._run_limactl(
-            ["shell", "--tty=false", "--workdir=/", vm_name, "--", "zfs", "--version"], check=True
+            ["shell", "--tty=false", "--workdir=/", "--", vm_name, "zfs", "--version"], check=True
         ).stdout
         msg = f"zfs_version: {zfs_version}\nactual zfs --version stdout:\n{version_stdout}"
 
@@ -272,7 +272,7 @@ class TestLimaVmScript(unittest.TestCase):
             env.update(extra_env)
         env["PS4"] = "+ "  # Keep xtrace prefix stable so _parse_limactl_calls can reliably match traced commands.
         process = subprocess.run(
-            ["bash", "-x", self.script_path],
+            ["bash", "-x", "--", self.script_path],
             check=False,
             cwd=self.repo_root,
             env=env,
@@ -308,8 +308,8 @@ class TestLimaVmScript(unittest.TestCase):
 
     def _ensure_vm_deleted(self, vm_name: str) -> None:
         """Stops and deletes a VM; ignores errors when VM is absent."""
-        self._run_limactl(["stop", "--tty=false", "--force", vm_name], check=False)
-        self._run_limactl(["delete", "--tty=false", "--force", vm_name], check=False)
+        self._run_limactl(["stop", "--tty=false", "--force", "--", vm_name], check=False)
+        self._run_limactl(["delete", "--tty=false", "--force", "--", vm_name], check=False)
 
     def _ensure_vm_exists(self, vm_name: str, running: bool) -> None:
         """Creates a test VM if missing and sets requested running state."""
@@ -320,6 +320,7 @@ class TestLimaVmScript(unittest.TestCase):
                     "--tty=false",
                     f"--name={vm_name}",
                     "--containerd=none",
+                    "--",
                     "template:ubuntu-24.04",
                 ],
                 check=True,
@@ -336,19 +337,20 @@ class TestLimaVmScript(unittest.TestCase):
                 [
                     "start",
                     "--tty=false",
-                    vm_name,
                     "--ssh-port=0",
                     "--timeout=1m",
                     "--progress=false",
+                    "--",
+                    vm_name,
                 ],
                 check=True,
             )
         if not running and status == "Running":
-            self._run_limactl(["stop", "--tty=false", "--force", vm_name], check=True)
+            self._run_limactl(["stop", "--tty=false", "--force", "--", vm_name], check=True)
 
     def _get_vm_status(self, vm_name: str) -> str | None:
         """Returns VM status or None when the VM does not exist."""
-        result = self._run_limactl(["list", "--tty=false", "--format={{.Status}}", vm_name], check=False)
+        result = self._run_limactl(["list", "--tty=false", "--format={{.Status}}", "--", vm_name], check=False)
         if result.returncode != 0:
             return None
         status = result.stdout.strip()
@@ -359,7 +361,7 @@ class TestLimaVmScript(unittest.TestCase):
     def _get_vm_public_key(self, vm_name: str) -> str:
         """Returns the VM SSH public key and fails when missing."""
         result = self._run_limactl(
-            ["shell", "--tty=false", "--workdir=/", vm_name, "--", "bash", "-lc", "cat ~/.ssh/testbzfs_id_ecdsa.pub"],
+            ["shell", "--tty=false", "--workdir=/", "--", vm_name, "bash", "-lc", "cat -- ~/.ssh/testbzfs_id_ecdsa.pub"],
             check=False,
         )
         self.assertEqual(0, result.returncode, msg=f"stdout:\n{result.stdout}\n\nstderr:\n{result.stderr}")
@@ -370,7 +372,7 @@ class TestLimaVmScript(unittest.TestCase):
     def _get_vm_authorized_keys(self, vm_name: str) -> set[str]:
         """Returns non-empty authorized_keys lines for a VM."""
         result = self._run_limactl(
-            ["shell", "--tty=false", "--workdir=/", vm_name, "--", "bash", "-lc", "cat ~/.ssh/authorized_keys"],
+            ["shell", "--tty=false", "--workdir=/", "--", vm_name, "bash", "-lc", "cat -- ~/.ssh/authorized_keys"],
             check=False,
         )
         self.assertEqual(0, result.returncode, msg=f"stdout:\n{result.stdout}\n\nstderr:\n{result.stderr}")
@@ -383,13 +385,14 @@ class TestLimaVmScript(unittest.TestCase):
                 "shell",
                 "--tty=false",
                 "--workdir=/",
-                source_vm,
                 "--",
+                source_vm,
                 "ssh",
                 "-n",
                 "-oBatchMode=yes",
                 "-oStrictHostKeyChecking=accept-new",
                 "-oConnectTimeout=5",
+                "--",
                 target_host,
                 "true",
             ],
@@ -401,7 +404,7 @@ class TestLimaVmScript(unittest.TestCase):
         """Runs a strict bash script, logs combined output, and fails with the saved log on error."""
         with open(log_path, log_mode, encoding="utf-8") as log_file:
             process = subprocess.run(
-                ["bash", "-e", "-lc", script],
+                ["bash", "-e", "-lc", "--", script],
                 check=False,
                 cwd=self.repo_root,
                 env=env,
@@ -482,7 +485,7 @@ class TestLimaVmScript(unittest.TestCase):
 
     def _build_docker_image(self, vm_name: str, log_path: str) -> None:
         """Builds the Docker example image on one VM before the smoke container starts."""
-        self._run_logged_vm_bash_script(vm_name, log_path, "sudo /bzfs/bzfs_testbed_docker/docker_image.sh")
+        self._run_logged_vm_bash_script(vm_name, log_path, "sudo -n /bzfs/bzfs_testbed_docker/docker_image.sh")
 
     def _docker_smoke_ssh_client_setup_script(self) -> str:
         """Returns bash that locates a usable SSH identity and defines `good_ssh`."""
@@ -511,6 +514,7 @@ class TestLimaVmScript(unittest.TestCase):
                 -oConnectTimeout=5
                 -p 2222
                 -i "$identity_file"
+                --
             )
             good_ssh=("${ssh_base[@]}" "$USER@127.0.0.1")
         """
@@ -526,10 +530,10 @@ class TestLimaVmScript(unittest.TestCase):
             log_path,
             f"""
             docker_cli="$(command -v nerdctl || command -v docker)"
-            env {docker_env_str} /bzfs/bzfs_testbed_docker/docker_run_example.sh up
+            env -- {docker_env_str} /bzfs/bzfs_testbed_docker/docker_run_example.sh up
 
             sleep 2
-            if [[ "$(sudo "$docker_cli" container inspect --format='{{{{.State.Running}}}}' bzfs)" != "true" ]]; then
+            if [[ "$(sudo -n -- "$docker_cli" container inspect --format='{{{{.State.Running}}}}' -- bzfs)" != "true" ]]; then
                 echo "ERROR: docker example container is not running" >&2
                 exit 1
             fi
@@ -562,7 +566,7 @@ class TestLimaVmScript(unittest.TestCase):
             r"""
             docker_cli="$(command -v nerdctl || command -v docker)"
             container_bash() {
-                sudo "$docker_cli" container exec bzfs bash -lc "$1"
+                sudo -n -- "$docker_cli" container exec -- bzfs bash -lc -- "$1"
             }
 
             container_bash 'fail2ban-client ping'
@@ -575,7 +579,7 @@ class TestLimaVmScript(unittest.TestCase):
             done
 
             status_after_success="$(container_bash 'fail2ban-client status sshd')"
-            if ! grep -Eq 'Currently banned:[[:space:]]*0' <<< "$status_after_success"; then
+            if ! grep -Eq -- 'Currently banned:[[:space:]]*0' <<< "$status_after_success"; then
                 echo "$status_after_success" >&2
                 echo "ERROR: Valid high-frequency SSH requests unexpectedly triggered a ban" >&2
                 exit 1
@@ -593,7 +597,7 @@ class TestLimaVmScript(unittest.TestCase):
             banned=0
             for _ in $(seq 1 20); do
                 status_now="$(container_bash 'fail2ban-client status sshd')"
-                if grep -Eq 'Currently banned:[[:space:]]*1' <<< "$status_now"; then
+                if grep -Eq -- 'Currently banned:[[:space:]]*1' <<< "$status_now"; then
                     banned=1
                     break
                 fi
@@ -601,7 +605,7 @@ class TestLimaVmScript(unittest.TestCase):
             done
             if [[ "$banned" -ne 1 ]]; then
                 container_bash 'fail2ban-client status sshd' >&2 || true
-                container_bash 'tail -n 200 /var/log/sshd.log /var/log/fail2ban.log' >&2 || true
+                container_bash 'tail -n 200 -- /var/log/sshd.log /var/log/fail2ban.log' >&2 || true
                 echo "ERROR: fail2ban did not ban repeated invalid SSH attempts" >&2
                 exit 1
             fi
@@ -626,7 +630,7 @@ class TestLimaVmScript(unittest.TestCase):
             fi
 
             status_after_recovery="$(container_bash 'fail2ban-client status sshd')"
-            if ! grep -Eq 'Currently banned:[[:space:]]*0' <<< "$status_after_recovery"; then
+            if ! grep -Eq -- 'Currently banned:[[:space:]]*0' <<< "$status_after_recovery"; then
                 echo "$status_after_recovery" >&2
                 echo "ERROR: Temporary SSH ban did not expire cleanly" >&2
                 exit 1
@@ -643,8 +647,8 @@ class TestLimaVmScript(unittest.TestCase):
             f"{log_prefix}+stop.log",
             r"""
             docker_cli="$(command -v nerdctl || command -v docker)"
-            sudo "$docker_cli" container stop bzfs
-            if [[ "$(sudo "$docker_cli" container inspect --format='{{.State.Running}}' bzfs)" == "true" ]]; then
+            sudo -n -- "$docker_cli" container stop -- bzfs
+            if [[ "$(sudo -n -- "$docker_cli" container inspect --format='{{.State.Running}}' -- bzfs)" == "true" ]]; then
                 echo "ERROR: docker example container is still running after docker stop" >&2
                 exit 1
             fi
@@ -661,7 +665,7 @@ class TestLimaVmScript(unittest.TestCase):
             any(suffix.startswith("prod_onsite_") for suffix in common_suffixes),
             msg=f"common snapshots={sorted(common_suffixes)}",
         )
-        result = self._run_vm_bash_command(dst_vm_name, "sudo zfs list -H -o name,mountpoint,mounted dst/boo/bar")
+        result = self._run_vm_bash_command(dst_vm_name, "sudo -n zfs list -H -o name,mountpoint,mounted -- dst/boo/bar")
         self.assertEqual(0, result.returncode, msg=f"stdout:\n{result.stdout}\n\nstderr:\n{result.stderr}")
 
     def _assert_docker_monitor_outcome(self, vm_name: str) -> None:
@@ -687,12 +691,12 @@ class TestLimaVmScript(unittest.TestCase):
             f"{log_prefix}+configure.log",
             """
             cron_dir="$HOME/bzfs/bzfs-config/cron.d"
-            mkdir -p "$cron_dir"
+            mkdir -p -- "$cron_dir"
             sed \
                 -e "s/USER_NAME/$USER/g" \
                 -e "s#USER_HOME#$HOME#g" \
-                /bzfs/bzfs_testbed_docker/cronjob_example > "$cron_dir/cronjob_example"
-            rm -rf "$HOME/bzfs/bzfs-job-logs/cron"/*
+                -- /bzfs/bzfs_testbed_docker/cronjob_example > "$cron_dir/cronjob_example"
+            rm -rf -- "$HOME/bzfs/bzfs-job-logs/cron"/*
             """,
         )
         self._run_logged_vm_bash_script(
@@ -710,7 +714,7 @@ class TestLimaVmScript(unittest.TestCase):
             dst_vm_name,
             f"{log_prefix}+wait.log",
             """
-            mkdir -p "$HOME/bzfs/bzfs-job-logs/cron"
+            mkdir -p -- "$HOME/bzfs/bzfs-job-logs/cron"
             cron_logs=""
             for _ in $(seq 1 18); do
                 cron_logs="$(find "$HOME/bzfs/bzfs-job-logs/cron" -type f -name '*.out' 2>/dev/null)"
@@ -745,13 +749,13 @@ class TestLimaVmScript(unittest.TestCase):
 cat <<'EOF' | script -qec '/bzfs/bzfs_testbed_docker/docker_run_example.sh shell' /dev/null
 printf '__PWD__%s\n' "$PWD"
 printf '__WHOAMI__%s\n' "$(whoami)"
-zfs list -H | sed 's/^/__ZFS__/'
+zfs list -H | sed -- 's/^/__ZFS__/'
 exit
 EOF
 )" &&
-grep -F "__PWD__${HOME}" <<< "$shell_output" &&
-grep -F "__WHOAMI__${USER}" <<< "$shell_output" &&
-grep -E "^__ZFS__(src|dst)" <<< "$shell_output"
+grep -F -- "__PWD__${HOME}" <<< "$shell_output" &&
+grep -F -- "__WHOAMI__${USER}" <<< "$shell_output" &&
+grep -E -- "^__ZFS__(src|dst)" <<< "$shell_output"
 """
         result = self._run_vm_bash_command(vm_name, command)
         self.assertEqual(0, result.returncode, msg=f"stdout:\n{result.stdout}\n\nstderr:\n{result.stderr}")
@@ -760,7 +764,7 @@ grep -E "^__ZFS__(src|dst)" <<< "$shell_output"
         """Asserts the docker example container no longer exists on the VM."""
         result = self._run_vm_bash_command(
             vm_name,
-            "sudo $(command -v nerdctl || command -v docker) container inspect bzfs >/dev/null 2>&1",
+            'sudo -n -- "$(command -v nerdctl || command -v docker)" container inspect -- bzfs >/dev/null 2>&1',
         )
         self.assertNotEqual(0, result.returncode, msg="Expected docker example container to be absent")
 
@@ -768,14 +772,14 @@ grep -E "^__ZFS__(src|dst)" <<< "$shell_output"
         """Returns the current docker example container id for one VM."""
         result = self._run_vm_bash_command(
             vm_name,
-            "sudo $(command -v nerdctl || command -v docker) inspect --format='{{.Id}}' bzfs",
+            'sudo -n -- "$(command -v nerdctl || command -v docker)" inspect --format="{{.Id}}" -- bzfs',
         )
         self.assertEqual(0, result.returncode, msg=f"stdout:\n{result.stdout}\n\nstderr:\n{result.stderr}")
         return result.stdout.strip()
 
     def _run_logged_vm_bash_script(self, vm_name: str, log_path: str, script: str) -> None:
         subprocess.run(
-            ["limactl", "shell", "--tty=false", "--workdir=/bzfs", vm_name, "--", "bash", "-e", "-s"],
+            ["limactl", "shell", "--tty=false", "--workdir=/bzfs", "--", vm_name, "bash", "-e", "-s"],
             check=True,
             cwd=self.repo_root,
             input=script,
@@ -786,7 +790,7 @@ grep -E "^__ZFS__(src|dst)" <<< "$shell_output"
     def _run_vm_bash_command(self, vm_name: str, command: str) -> subprocess.CompletedProcess[str]:
         """Runs one bash command inside a Lima VM and returns captured output."""
         return self._run_limactl(
-            ["shell", "--tty=false", "--workdir=/bzfs", vm_name, "--", "bash", "-lc", command],
+            ["shell", "--tty=false", "--workdir=/bzfs", "--", vm_name, "bash", "-lc", "--", command],
             check=False,
         )
 
@@ -798,7 +802,7 @@ grep -E "^__ZFS__(src|dst)" <<< "$shell_output"
 
     def _get_vm_snapshot_suffixes(self, vm_name: str, dataset: str) -> set[str]:
         """Returns snapshot name suffixes for one dataset on one VM."""
-        result = self._run_vm_bash_command(vm_name, f"zfs list -H -o name -t snapshot {shlex.quote(dataset)}")
+        result = self._run_vm_bash_command(vm_name, f"zfs list -H -o name -t snapshot -- {shlex.quote(dataset)}")
         self.assertEqual(0, result.returncode, msg=f"stdout:\n{result.stdout}\n\nstderr:\n{result.stderr}")
         return {line.split("@", 1)[1] for line in result.stdout.splitlines() if "@" in line}
 

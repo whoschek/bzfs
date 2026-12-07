@@ -26,6 +26,7 @@
 
 # shellcheck disable=SC2154
 set -eo pipefail
+exec < /dev/null  # ignore stdin
 script_path="$(realpath "${BASH_SOURCE[0]}")"
 script_dir="$(dirname "$script_path")"
 LIMA_VM_TEMPLATE="${LIMA_VM_TEMPLATE:-template:ubuntu-24.04}"  # see `limactl create --list-templates` for available options
@@ -335,7 +336,8 @@ ssh -V
 zstd --version
 pv --version | head -n 1
 mbuffer --version |& head -n 1
-command -v sh | xargs ls -l
+sh_path=$(command -v sh)
+ls -l -- "$sh_path"
 EOF
 
 # Optionally, configure a basic mesh network where each VM can talk via ssh to each other VM.

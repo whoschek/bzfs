@@ -2414,8 +2414,8 @@ class LocalTestCase(IntegrationTestCase):
         self.run_bzfs(ibase.SRC_ROOT_DATASET, ibase.DST_ROOT_DATASET, "--recursive")
         dst_foo = ibase.DST_ROOT_DATASET + "/foo"
         dst_foo_a = dst_foo + "/a"
-        run_cmd(["sudo", "-n", "zfs", "mount", dst_foo])
-        # run_cmd(["sudo", "-n", "zfs", "mount", dst_foo_a])
+        run_cmd(["sudo", "-n", "zfs", "mount", "--", dst_foo])
+        # run_cmd(["sudo", "-n", "zfs", "mount", "--", dst_foo_a])
         take_snapshot(dst_foo, fix("x1"))  # --force will need to rollback that dst snap
         take_snapshot(dst_foo_a, fix("y1"))  # --force will need to rollback that dst snap
         # self.run_bzfs(ibase.src_root_dataset, ibase.dst_root_dataset, '--force', '--recursive')
@@ -3419,12 +3419,12 @@ class LocalTestCase(IntegrationTestCase):
         interacts with bzfs.py/inject_dst_pipe_fail
         """
         dataset = dataset if dataset is not None else ibase.SRC_ROOT_DATASET
-        run_cmd(f"sudo -n zfs mount {dataset}".split())
+        run_cmd(["sudo", "-n", "zfs", "mount", "--", dataset])
         for j in range(lo, hi):
             tmp_file = "/" + dataset + "/tmpfile"
-            run_cmd(f"sudo -n dd if=/dev/urandom of={tmp_file} bs={size_in_bytes} count=1".split())
+            run_cmd(["sudo", "-n", "dd", "if=/dev/urandom", f"of={tmp_file}", f"bs={size_in_bytes}", "count=1"])
             take_snapshot(dataset, fix(f"s{j}"))
-        run_cmd(f"sudo -n zfs unmount {dataset}".split())
+        run_cmd(["sudo", "-n", "zfs", "unmount", "--", dataset])
 
     @staticmethod
     def create_resumable_snapshots_tree(
@@ -3432,12 +3432,12 @@ class LocalTestCase(IntegrationTestCase):
     ) -> None:
         """Large enough to be interruptible and resumable; interacts with bzfs.py/inject_dst_pipe_fail"""
         for dataset in src_datasets:
-            run_cmd(f"sudo -n zfs mount {dataset}".split())
+            run_cmd(["sudo", "-n", "zfs", "mount", "--", dataset])
             tmp_file = "/" + dataset + "/tmpfile"
             try:
-                run_cmd(f"sudo -n dd if=/dev/urandom of={tmp_file} bs={size_in_bytes} count=1".split())
+                run_cmd(["sudo", "-n", "dd", "if=/dev/urandom", f"of={tmp_file}", f"bs={size_in_bytes}", "count=1"])
             finally:
-                run_cmd(f"sudo -n zfs unmount {dataset}".split())
+                run_cmd(["sudo", "-n", "zfs", "unmount", "--", dataset])
         take_snapshot(src_root_dataset, snapshot_tag, recursive=True)
 
     def test_snapshots_are_all_eventually_fully_replicated_even_though_every_recv_is_interrupted_and_resumed(self) -> None:
@@ -3503,7 +3503,7 @@ class LocalTestCase(IntegrationTestCase):
         send = subprocess.Popen(SUDO_CMD + ["zfs", "send", "-t", token], stdin=DEVNULL, stdout=PIPE, stderr=PIPE)
         assert send.stdout is not None
         recv = subprocess.run(
-            SUDO_CMD + ["zfs", "receive", "-F", "-u", "-s", target_dst],
+            SUDO_CMD + ["zfs", "receive", "-F", "-u", "-s", "--", target_dst],
             stdin=send.stdout,
             stdout=PIPE,
             stderr=PIPE,

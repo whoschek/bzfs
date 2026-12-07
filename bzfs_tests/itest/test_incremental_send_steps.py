@@ -18,6 +18,9 @@ from __future__ import (
     annotations,
 )
 import subprocess
+from shlex import (
+    quote,
+)
 from typing import (
     final,
 )
@@ -60,7 +63,7 @@ class IncrementalSendStepsTestCase(IntegrationTestCase):
         for snapshot in testcase[None]:
             take_snapshot(src_foo, snapshot)
         src_snapshot = f"{src_foo}@{expected_results[0]}"
-        cmd = f"sudo -n zfs send {src_snapshot} | sudo -n zfs receive -F -u {dst_foo}"  # full zfs send
+        cmd = f"sudo -n zfs send -- {quote(src_snapshot)} | sudo -n zfs receive -F -u -- {quote(dst_foo)}"  # full send
         subprocess.run(cmd, stdin=subprocess.DEVNULL, text=True, check=True, shell=True)
         self.assert_snapshot_names(dst_foo, [expected_results[0]])
         self.run_bzfs(src_foo, dst_foo, "--include-snapshot-regex", "d.*", "--exclude-snapshot-regex", "h.*")
@@ -71,7 +74,7 @@ class IncrementalSendStepsTestCase(IntegrationTestCase):
         for snapshot in testcase[None]:
             take_snapshot(src_foo, snapshot)
         src_snapshot = f"{src_foo}@{expected_results[0]}"
-        cmd = f"sudo -n zfs send {src_snapshot} | sudo -n zfs receive -F -u {dst_foo}"  # full zfs send
+        cmd = f"sudo -n zfs send -- {quote(src_snapshot)} | sudo -n zfs receive -F -u -- {quote(dst_foo)}"  # full send
         subprocess.run(cmd, stdin=subprocess.DEVNULL, text=True, check=True, shell=True)
         self.assert_snapshot_names(dst_foo, [expected_results[0]])
         if are_bookmarks_enabled("src"):
@@ -90,7 +93,7 @@ class IncrementalSendStepsTestCase(IntegrationTestCase):
         for snapshot in testcase[None]:
             take_snapshot(src_foo, snapshot)
         src_snapshot = f"{src_foo}@{expected_results[1]}"  # Note: [1]
-        cmd = f"sudo -n zfs send {src_snapshot} | sudo -n zfs receive -F -u {dst_foo}"  # full zfs send
+        cmd = f"sudo -n zfs send -- {quote(src_snapshot)} | sudo -n zfs receive -F -u -- {quote(dst_foo)}"  # full send
         subprocess.run(cmd, stdin=subprocess.DEVNULL, text=True, check=True, shell=True)
         self.assert_snapshot_names(dst_foo, [expected_results[1]])
         self.run_bzfs(
@@ -109,7 +112,7 @@ class IncrementalSendStepsTestCase(IntegrationTestCase):
         for snapshot in testcase[None]:
             take_snapshot(src_foo, snapshot)
         src_snapshot = f"{src_foo}@{expected_results[1]}"  # Note: [1]
-        cmd = f"sudo -n zfs send {src_snapshot} | sudo -n zfs receive -F -u {dst_foo}"  # full zfs send
+        cmd = f"sudo -n zfs send -- {quote(src_snapshot)} | sudo -n zfs receive -F -u -- {quote(dst_foo)}"  # full send
         subprocess.run(cmd, stdin=subprocess.DEVNULL, text=True, check=True, shell=True)
         self.assert_snapshot_names(dst_foo, [expected_results[1]])
         self.run_bzfs(
@@ -127,7 +130,7 @@ class IncrementalSendStepsTestCase(IntegrationTestCase):
         for snapshot in testcase[None]:
             take_snapshot(src_foo, snapshot)
         src_snapshot = f"{src_foo}@{expected_results[1]}"  # Note: [1]
-        cmd = f"sudo -n zfs send {src_snapshot} | sudo -n zfs receive -F -u {dst_foo}"  # full zfs send
+        cmd = f"sudo -n zfs send -- {quote(src_snapshot)} | sudo -n zfs receive -F -u -- {quote(dst_foo)}"  # full send
         subprocess.run(cmd, stdin=subprocess.DEVNULL, text=True, check=True, shell=True)
         self.assert_snapshot_names(dst_foo, [expected_results[1]])
         self.run_bzfs(
