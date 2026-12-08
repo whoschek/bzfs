@@ -1458,6 +1458,11 @@ class SynchronizedDict(Generic[_K, _V]):
         with self._lock:
             return key in self._dict
 
+    def __iter__(self) -> Iterator[_K]:
+        """Returns an iterator over a snapshot of the dictionary keys."""
+        with self._lock:
+            return iter(tuple(self._dict))
+
     def __len__(self) -> int:
         with self._lock:
             return len(self._dict)

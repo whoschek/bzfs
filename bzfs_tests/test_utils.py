@@ -2637,6 +2637,13 @@ class TestSynchronizedDict(unittest.TestCase):
         self.assertTrue("a" in self.sync_dict)
         self.assertFalse("z" in self.sync_dict)
 
+    def test_iter(self) -> None:
+        self.sync_dict["A"] = 4
+        keys = iter(self.sync_dict)
+        self.sync_dict.clear()
+        self.assertEqual(["a", "b", "c", "A"], list(keys))
+        self.assertEqual([], list(self.sync_dict))
+
     def test_len(self) -> None:
         self.assertEqual(3, len(self.sync_dict))
         del self.sync_dict["a"]
