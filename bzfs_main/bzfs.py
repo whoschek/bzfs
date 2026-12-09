@@ -771,6 +771,7 @@ class Job:
         src = p.src
         basis_src_datasets: list[str] = []
         src_properties: dict[str, DatasetProperties] = {}
+        previous_dataset: str = ""
         is_caching: bool = is_caching_snapshots(p, src)
         props: str = "volblocksize,recordsize,written,name"
         props = "snapshots_changed," + props if is_caching else props
@@ -783,6 +784,8 @@ class Job:
             cols: list[str] = line.split("\t")
             snapshots_changed, volblocksize, recordsize, written, src_dataset = cols if is_caching else ["-"] + cols
             validate_dataset_name(src_dataset, src.root_dataset, is_assert=True)
+            assert src_dataset > previous_dataset, f"dataset names must be sorted and distinct: {src_dataset!r}"
+            previous_dataset = src_dataset
             assert src_dataset == src.root_dataset or (
                 p.recursive
                 and src_dataset.startswith(src.root_dataset + "/")
@@ -794,8 +797,6 @@ class Job:
                 written=int(written) if written != "-" else 0,
             )
             basis_src_datasets.append(src_dataset)
-        assert basis_src_datasets == sorted(basis_src_datasets), "List is not sorted"
-        assert not has_duplicates(basis_src_datasets)
         return basis_src_datasets, src_properties
 
     def list_dst_datasets_task(self) -> tuple[list[str], dict[str, DatasetProperties]]:
@@ -803,6 +804,7 @@ class Job:
         p, log = self.params, self.params.log
         dst = p.dst
         dst_properties: dict[str, DatasetProperties] = {}
+        previous_dataset: str = ""
         is_caching: bool = is_caching_snapshots(p, dst) and p.monitor_snapshots_config.enable_monitor_snapshots
         props: str = "name"
         props = "snapshots_changed," + props if is_caching else props
@@ -820,6 +822,8 @@ class Job:
                 cols: list[str] = line.split("\t")
                 snapshots_changed, dst_dataset = cols if is_caching else ["-"] + cols
                 validate_dataset_name(dst_dataset, dst.root_dataset, is_assert=True)
+                assert dst_dataset > previous_dataset, f"dataset names must be sorted and distinct: {dst_dataset!r}"
+                previous_dataset = dst_dataset
                 assert dst_dataset == dst.root_dataset or (
                     p.recursive
                     and dst_dataset.startswith(dst.root_dataset + "/")
@@ -831,8 +835,6 @@ class Job:
                     written=0,
                 )
                 basis_dst_datasets.append(dst_dataset)
-        assert basis_dst_datasets == sorted(basis_dst_datasets), "List is not sorted"
-        assert not has_duplicates(basis_dst_datasets)
         return basis_dst_datasets, dst_properties
 
     def create_src_snapshots_task(self, basis_src_datasets: list[str], src_datasets: list[str]) -> None:
