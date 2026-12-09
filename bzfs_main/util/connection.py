@@ -472,7 +472,7 @@ class Connection:
             if time.monotonic_ns() < self._last_refresh_time + control_limit_nanos:
                 if socket_path is None or self._is_ssh_control_socket_usable(socket_path):
                     return  # ssh master is alive, reuse its TCP connection (this is the common case and the ultra-fast path)
-            ssh_sock_cmd = self._ssh_control_command("-O", "check")
+            ssh_sock_cmd: tuple[str, ...] = self._ssh_control_command("-O", "check")
             # extend lifetime of ssh master by $ssh_control_persist_secs via `ssh -O check` if master is still running.
             # `ssh -S /path/to/socket -O check` doesn't talk over the network, hence is still a low latency fast path.
             sp: Subprocesses = job.subprocesses

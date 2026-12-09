@@ -906,7 +906,7 @@ class Subprocesses:
             proc: subprocess.Popen[str] | subprocess.Popen[bytes] = subprocess.Popen(*popen_args, **popen_kwargs)
             self._child_pids[proc.pid] = None
         try:
-            yield proc
+            yield proc  # run body of context manager
         finally:
             with self._lock:
                 self._child_pids.pop(proc.pid, None)
@@ -1569,7 +1569,7 @@ def system_exit_hook() -> Generator[None]:
     """Context manager that exits the process with statuscode = DIE_STATUS on exceptions other than SystemExit and
     KeyboardInterrupt."""
     try:
-        yield
+        yield  # run body of context manager
     except (SystemExit, KeyboardInterrupt):
         raise
     except BaseException as exc:

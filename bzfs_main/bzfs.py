@@ -701,11 +701,11 @@ class Job:
         task_description: str = f"{src.basis_root_dataset} {p.recursive_flag}{recursive_sep}--> {dst.basis_root_dataset} ..."
         failed: bool = False
         src_datasets: list[str] | None = None
-        basis_src_datasets: list[str] = []
         self.src_properties = {}
         self.dst_properties = {}
         if not is_dummy(src):  # find src dataset or all datasets in src dataset tree (with --recursive)
-            basis_src_datasets, self.src_properties = self.list_src_datasets_task()
+            self.src_properties = self.list_src_datasets_task()
+        basis_src_datasets: list[str] = list(self.src_properties)
 
         if not p.create_src_snapshots_config.skip_create_src_snapshots:
             log.info(p.dry("--create-src-snapshots: %s"), f"{src.basis_root_dataset} {p.recursive_flag}{recursive_sep}...")
@@ -732,7 +732,8 @@ class Job:
         log.info("Listing dst datasets: %s", task_description)
         if is_dummy(dst):
             die("Destination may be a dummy dataset only if exclusively creating snapshots on the source!")
-        basis_dst_datasets, self.dst_properties = self.list_dst_datasets_task()
+        self.dst_properties = self.list_dst_datasets_task()
+        basis_dst_datasets: list[str] = list(self.dst_properties)
         dst_datasets: list[str] = filter_datasets(self, dst, basis_dst_datasets)  # apply include/exclude policy
 
         if p.delete_dst_datasets and not failed:
@@ -765,11 +766,10 @@ class Job:
             src_datasets = filter_src_datasets()  # apply include/exclude policy
             self.monitor_snapshots_task(src_datasets, dst_datasets, task_description)
 
-    def list_src_datasets_task(self) -> tuple[list[str], dict[str, DatasetProperties]]:
+    def list_src_datasets_task(self) -> dict[str, DatasetProperties]:
         """Lists datasets on the source host."""
         p = self.params
         src = p.src
-        basis_src_datasets: list[str] = []
         src_properties: dict[str, DatasetProperties] = {}
         previous_dataset: str = ""
         is_caching: bool = is_caching_snapshots(p, src)
@@ -796,10 +796,9 @@ class Job:
                 snapshots_changed=int(snapshots_changed) if snapshots_changed and snapshots_changed != "-" else 0,
                 written=int(written) if written != "-" else 0,
             )
-            basis_src_datasets.append(src_dataset)
-        return basis_src_datasets, src_properties
+        return src_properties
 
-    def list_dst_datasets_task(self) -> tuple[list[str], dict[str, DatasetProperties]]:
+    def list_dst_datasets_task(self) -> dict[str, DatasetProperties]:
         """Lists datasets on the destination host."""
         p, log = self.params, self.params.log
         dst = p.dst
@@ -813,7 +812,6 @@ class Job:
             POSIX_END_OF_OPTIONS,
             dst.root_dataset,
         )
-        basis_dst_datasets: list[str] = []
         basis_dst_datasets_str: str | None = self.try_ssh_command_with_retries(dst, LOG_TRACE, cmd=cmd)
         if basis_dst_datasets_str is None:
             log.warning("Destination dataset does not exist: %s", dst.root_dataset)
@@ -834,8 +832,7 @@ class Job:
                     snapshots_changed=int(snapshots_changed) if snapshots_changed and snapshots_changed != "-" else 0,
                     written=0,
                 )
-                basis_dst_datasets.append(dst_dataset)
-        return basis_dst_datasets, dst_properties
+        return dst_properties
 
     def create_src_snapshots_task(self, basis_src_datasets: list[str], src_datasets: list[str]) -> None:
         """Atomically creates a new snapshot of the src datasets selected by --{include|exclude}-dataset* policy; implements
@@ -1447,16 +1444,13 @@ class Job:
 
     def maybe_inject_delete(self, remote: Remote, dataset: str, delete_trigger: str) -> None:
         """For testing only; for unit tests to delete datasets during replication and test correct handling of that."""
+        assert dataset
         assert delete_trigger
         counter = self.delete_injection_triggers.get("before")
         if counter and self.decrement_injection_counter(counter, delete_trigger):
             p = self.params
             cmd = p.split_args(
-                f"{remote.sudo} {p.zfs_program} destroy -r",
-                p.force_unmount,
-                p.force_hard,
-                POSIX_END_OF_OPTIONS,
-                dataset or "",
+                f"{remote.sudo} {p.zfs_program} destroy -r", p.force_unmount, p.force_hard, POSIX_END_OF_OPTIONS, dataset
             )
             self.run_ssh_command(remote, LOG_DEBUG, print_stdout=True, cmd=cmd)
 
