@@ -47,7 +47,8 @@ Advanced Configuration:
 - Set ``log=None`` to disable logging, or customize ``info_loglevel`` / ``warning_loglevel`` for structured logs.
 - Supply a ``giveup(AttemptOutcome)`` callback to stop retrying based on domain-specific logic (for example, decisions based
   on time budget/quota or the previous N most recent AttemptOutcome objects (via AttemptOutcome.retry.previous_outcomes).
-- Use the ``any_giveup()`` / ``all_giveup()`` helper to consult more than one callback handler in ``giveup(AttemptOutcome)``.
+- Use the ``any_giveup[_async]()`` / ``all_giveup[_async]()`` helper to consult more than one callback handler in
+  ``giveup(AttemptOutcome)``.
 - Supply an ``on_exhaustion(AttemptOutcome)`` callback to customize behavior when giving up; it may raise an error or return
   a fallback value.
 
@@ -142,6 +143,7 @@ import traceback
 from collections.abc import (
     Awaitable,
     Callable,
+    Coroutine,
     Iterable,
     Mapping,
     Sequence,
@@ -554,6 +556,22 @@ def any_giveup(handlers: Iterable[Callable[[AttemptOutcome], object | None]]) ->
     return _giveup
 
 
+def any_giveup_async(
+    handlers: Iterable[Callable[[AttemptOutcome], object | Awaitable[object]]],
+) -> Callable[[AttemptOutcome], Awaitable[object]]:
+    """Async version of any_giveup()."""
+    handlers = tuple(handlers)
+
+    async def _giveup_async(outcome: AttemptOutcome) -> object | None:
+        for handler in handlers:
+            giveup_reason = await _await_result(handler(outcome))
+            if giveup_reason is not None:
+                return giveup_reason
+        return None
+
+    return _giveup_async
+
+
 def all_giveup(handlers: Iterable[Callable[[AttemptOutcome], object | None]]) -> Callable[[AttemptOutcome], object | None]:
     """Composes independent ``giveup`` handlers into one ``call_with_retries(giveup=...)`` callback that gives up retrying if
     *all* handlers give up; that is if all handlers return a non-``None`` reason; thread-safe.
@@ -573,6 +591,23 @@ def all_giveup(handlers: Iterable[Callable[[AttemptOutcome], object | None]]) ->
         return giveup_reason
 
     return _giveup
+
+
+def all_giveup_async(
+    handlers: Iterable[Callable[[AttemptOutcome], object | Awaitable[object]]],
+) -> Callable[[AttemptOutcome], Awaitable[object]]:
+    """Async version of all_giveup()."""
+    handlers = tuple(handlers)
+
+    async def _giveup_async(outcome: AttemptOutcome) -> object | None:
+        giveup_reason: object | None = None
+        for handler in handlers:
+            giveup_reason = await _await_result(handler(outcome))
+            if giveup_reason is None:
+                return None
+        return giveup_reason
+
+    return _giveup_async
 
 
 #############################################################################
@@ -1203,7 +1238,7 @@ class AsyncRetryTemplate(Generic[_T]):
             log=None if log is NO_LOGGER else self.log if log is None else log,
         )
 
-    def wraps(self, fn: Callable[..., Awaitable[_R]]) -> Callable[..., Awaitable[_R]]:
+    def wraps(self, fn: Callable[..., Awaitable[_R]]) -> Callable[..., Coroutine[Any, Any, _R]]:
         """Returns a wrapper function that forwards all arguments to ``fn`` and retries it using this template; thread-safe.
 
         Example Usage:
