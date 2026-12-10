@@ -47,6 +47,8 @@ from bzfs_main.util.retry import (
     RetryError,
     RetryPolicy,
     RetryTiming,
+    all_giveup_async,
+    any_giveup_async,
     before_attempt_noop,
     call_with_retries_async,
     multi_after_attempt_async,
@@ -373,6 +375,31 @@ class TestAsyncCallWithRetries(unittest.IsolatedAsyncioTestCase):
             )
 
         self.assertEqual(["before-cancel"], events)
+
+    async def test_any_giveup_async_stops_at_first_reason(self) -> None:
+        """An awaited None lets the next handler decide, and an empty string is a stop reason."""
+        outcome = MagicMock(spec=AttemptOutcome)
+        keep_going = AsyncMock(return_value=None)
+        skipped = MagicMock()
+        giveup = any_giveup_async(iter([keep_going, lambda _: "", skipped]))
+        self.assertEqual("", await giveup(outcome))
+        keep_going.assert_awaited_once_with(outcome)
+        self.assertEqual("", await giveup(outcome))
+        skipped.assert_not_called()
+        self.assertIsNone(await any_giveup_async([])(outcome))
+
+    async def test_all_giveup_async_stops_at_none_or_returns_last_reason(self) -> None:
+        """An awaited None short-circuits the chain. When all handlers give reasons, the last reason wins."""
+        outcome = MagicMock(spec=AttemptOutcome)
+        first = AsyncMock(side_effect=[None, False])
+        last = MagicMock(return_value="")
+        giveup = all_giveup_async(iter([first, last]))
+
+        self.assertIsNone(await giveup(outcome))
+        last.assert_not_called()
+        self.assertEqual("", await giveup(outcome))
+        self.assertEqual(2, first.await_count)
+        self.assertIsNone(await all_giveup_async([])(outcome))
 
     async def test_call_with_retries_async_giveup_stops_retries(self) -> None:
         """Ensures giveup() stops retries immediately and custom after_attempt disables default logging."""
