@@ -213,7 +213,7 @@ class SnapshotCache:
         """Like zfs_get_snapshots_changed() but reads from local cache."""
         try:  # perf: inode metadata reads and writes are fast - ballpark O(200k) ops/sec.
             s = os.stat(path, follow_symlinks=False)
-            return round(s.st_atime), round(s.st_mtime)
+            return max(0, round(s.st_atime)), max(0, round(s.st_mtime))
         except FileNotFoundError:
             return 0, 0  # harmless
 
@@ -301,9 +301,7 @@ class SnapshotCache:
                 if not dataset:
                     break  # partial output from failing 'zfs list' command; subsequent lines in curr batch cannot be trusted
                 dataset = interner.interned(dataset)
-                if snapshots_changed == "-" or not snapshots_changed:
-                    snapshots_changed = "0"
-                results[dataset] = int(snapshots_changed)
+                results[dataset] = 0 if snapshots_changed in ("-", "") else max(0, int(snapshots_changed))
         return results
 
 

@@ -152,7 +152,7 @@ def run_compare_snapshot_lists(job: Job, src_datasets: list[str], dst_datasets: 
         # streaming group by dataset name (consumes constant memory only)
         for dataset, group in itertools.groupby(sorted_itr, key=_dataset_name):
             assert binary_search(sorted_datasets, dataset) >= 0
-            assert dataset > previous_dataset, dataset  # dataset names are sorted and distinct
+            assert dataset > previous_dataset, f"dataset names must be sorted and distinct: {dataset!r}"
             previous_dataset = dataset
             snapshots: list[str] = list(group)  # fetch all snapshots of current dataset, e.g. dataset=tank1/src/foo
             tmp_bookmarks: list[str] = []
@@ -214,15 +214,18 @@ def run_compare_snapshot_lists(job: Job, src_datasets: list[str], dst_datasets: 
             creation, guid, createtxg, written, name = entry[1].cols
             root_dataset: str = dst.root_dataset if location == CMP_CHOICES_ITEMS[1] else src.root_dataset
             rel_name: str = relativize_dataset(name, root_dataset)
+            assert int(creation) >= 0
             creation_iso: str = isotime_from_unixtime(int(creation))
             row = (location, creation_iso, createtxg, rel_name, guid, root_dataset, rel_dataset, name, creation, written)
             # Example: src 2024-11-06_08:30:05 17435050 /foo@test_2024-11-06_08:30:05_daily 2406491805272097867 tank1/src /foo tank1/src/foo@test_2024-10-06_08:30:04_daily 1730878205 24576
-            row_str = "\t".join(row)
+            row_str: str = "\t".join(row)
             if not p.dry_run:
                 fd.write(row_str + "\n")
-            s = stats[location]
+            s: SnapshotStats = stats[location]
             s.snapshot_count += 1
-            s.sum_written += int(written) if written != "-" else 0
+            written_int: int = int(written) if written != "-" else 0
+            assert written_int >= 0
+            s.sum_written += written_int
             s.latest_snapshot_idx = i
             s.latest_snapshot_row_str = row_str
             s.latest_snapshot_creation = creation

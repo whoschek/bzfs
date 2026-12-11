@@ -645,6 +645,7 @@ class Job:
             if max_datasets_per_minibatch <= 0:
                 max_datasets_per_minibatch = max(1, bs // cpus)
             max_datasets_per_minibatch = min(bs, max_datasets_per_minibatch)
+            assert max_datasets_per_minibatch > 0
             self.max_datasets_per_minibatch_on_list_snaps[r.location] = max_datasets_per_minibatch
             log.log(
                 LOG_TRACE,
@@ -660,10 +661,10 @@ class Job:
     def sudo_cmd(self, ssh_user_host: str, ssh_user: str) -> tuple[str, bool]:
         """Returns sudo command prefix and whether root privileges are required."""
         p: Params = self.params
-        assert isinstance(ssh_user_host, str)
-        assert isinstance(ssh_user, str)
-        assert isinstance(p.sudo_program, str)
-        assert isinstance(p.enable_privilege_elevation, bool)
+        assert type(ssh_user_host) is str
+        assert type(ssh_user) is str
+        assert type(p.sudo_program) is str
+        assert type(p.enable_privilege_elevation) is bool
 
         is_root: bool = True
         if ssh_user_host != "":
@@ -791,8 +792,10 @@ class Job:
                 and src_dataset.startswith(src.root_dataset + "/")
                 and os.path.dirname(src_dataset) in src_properties
             ), (src_dataset, src.root_dataset, p.recursive)
+            size: int = int(recordsize) if recordsize != "-" else int(volblocksize)
+            assert size > 0, (recordsize, volblocksize)
             src_properties[src_dataset] = DatasetProperties(
-                recordsize=int(recordsize) if recordsize != "-" else -int(volblocksize),
+                recordsize=size if recordsize != "-" else -size,
                 snapshots_changed=int(snapshots_changed) if snapshots_changed and snapshots_changed != "-" else 0,
                 written=int(written) if written != "-" else 0,
             )
@@ -1896,9 +1899,11 @@ class DatasetProperties:
     def __init__(self, recordsize: int, snapshots_changed: int, written: int) -> None:
         # immutable variables:
         self.recordsize: Final[int] = recordsize
+        assert written >= 0, written
         self.written: Final[int] = written
 
         # mutable variables:
+        assert snapshots_changed >= 0, snapshots_changed
         self.snapshots_changed: int = snapshots_changed
 
 
