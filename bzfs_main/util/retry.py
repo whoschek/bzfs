@@ -46,7 +46,7 @@ Advanced Configuration:
 - Use ``RetryPolicy.config: RetryConfig`` to control logging settings.
 - Set ``log=None`` to disable logging, or customize ``info_loglevel`` / ``warning_loglevel`` for structured logs.
 - Supply a ``giveup(AttemptOutcome)`` callback to stop retrying based on domain-specific logic (for example, decisions based
-  on time budget/quota or the previous N most recent AttemptOutcome objects (via AttemptOutcome.retry.previous_outcomes).
+  on time budget/quota or the previous N most recent AttemptOutcome objects, via AttemptOutcome.retry.previous_outcomes).
 - Use the ``any_giveup[_async]()`` / ``all_giveup[_async]()`` helper to consult more than one callback handler in
   ``giveup(AttemptOutcome)``.
 - Supply an ``on_exhaustion(AttemptOutcome)`` callback to customize behavior when giving up; it may raise an error or return
@@ -72,7 +72,7 @@ Expert Configuration:
   state from a failed attempt to the next attempt via ``retry.previous_outcomes``. This pattern helps if attempt N+1 is a
   function of attempt N or all prior attempts (e.g., switching endpoints or resuming from an offset).
 - Use ``[Async]RetryTemplate`` as a bag-of-knobs configuration template for functions that shall be retried in similar ways.
-- Or package up all knobs plus a ``fn(retry: Retry)`` function into a self-contained auto-retrying higher level function by
+- Or package up all knobs plus a ``fn(retry: Retry)`` function into a self-contained auto-retrying higher-level function by
   constructing a ``[Async]RetryTemplate`` object (which is a ``Callable`` function itself).
 - To keep calling code retry-transparent, set ``RetryPolicy.reraise=True`` (the default) *and* raise retryable failures as
   ``raise RetryableError(...) from exc``. Client code now won't notice whether call_with_retries* is used or not.
@@ -425,7 +425,7 @@ async def call_with_retries_async(
 ) -> _T:
     """Async version of call_with_retries() with the same semantics except it awaits ``fn``, awaitable ``before_attempt`` /
     ``after_attempt`` / ``on_retryable_error`` / ``on_exhaustion`` / ``giveup`` results and non-blocking sleep. Note that
-    ``backoff``, and ``RetryTiming.is_terminated`` are not async as they are intentionally fast **synchronous** decisions;
+    ``backoff`` and ``RetryTiming.is_terminated`` are not async as they are intentionally fast **synchronous** decisions;
     they must not block."""
     rng: random.Random | None = None
     retry_count: int = 0
@@ -620,7 +620,7 @@ class RetryableError(Exception):
         *exc_args: object,  # optional args passed into super().__init__()
         display_msg: object = None,  # for logging
         retry_immediately_once: bool = False,  # retry once immediately without backoff?
-        category: object = None,  # optional classification e.g. "CONCURRENCY, "SERVER_ISSUE", "THROTTLING", "TRANSIENT", ...
+        category: object = None,  # optional classification e.g. "CONCURRENCY", "SERVER_ISSUE", "THROTTLING", "TRANSIENT" ...
         attachment: object = None,  # optional domain specific info passed to next attempt via Retry.previous_outcomes if
         # RetryPolicy.max_previous_outcomes > 0. This helps when retrying is not just 'try again later', but
         # 'try again differently based on what just happened'.
@@ -888,7 +888,7 @@ class RetryTiming:
     @staticmethod
     def make_from_asyncio(termination_event: asyncio.Event | None) -> RetryTiming:
         """Convenience factory that creates a RetryTiming that performs async termination when termination_event is set;
-        Write an analog version of this function if you wish to replace asyncio with Trio or AnyIO or similar."""
+        Write an analogous version of this function if you wish to replace asyncio with Trio or AnyIO or similar."""
         if termination_event is None:
             return RetryTiming()
 
@@ -1168,7 +1168,7 @@ class RetryTemplate(Generic[_T]):
 class AsyncRetryTemplate(Generic[_T]):
     """Async version of ``RetryTemplate`` with the same semantics except it awaits ``fn``, awaitable ``before_attempt`` /
     ``after_attempt`` / ``on_retryable_error`` / ``on_exhaustion`` / ``giveup`` results and non-blocking sleep. Note that
-    ``backoff``, and ``RetryTiming.is_terminated`` are not async as they are intentionally fast **synchronous** decisions;
+    ``backoff`` and ``RetryTiming.is_terminated`` are not async as they are intentionally fast **synchronous** decisions;
     they must not block."""
 
     fn: Callable[[Retry], Awaitable[_T]] = _fn_not_implemented  # set this to make the RetryTemplate object itself callable
@@ -1178,7 +1178,7 @@ class AsyncRetryTemplate(Generic[_T]):
     before_attempt: Callable[[Retry], int | Awaitable[int]] = before_attempt_noop  # e.g. rate limiting/internal backpressure
     after_attempt: Callable[[AttemptOutcome], Awaitable[None] | None] = after_attempt_log_failure  # e.g. metrics/logging
     on_retryable_error: Callable[[AttemptOutcome], Awaitable[None] | None] = noop  # e.g. count RetryableError failures
-    on_exhaustion: Callable[[AttemptOutcome], _T | Awaitable[_T]] = on_exhaustion_raise  # raise or fallback
+    on_exhaustion: Callable[[AttemptOutcome], _T | Awaitable[_T]] = on_exhaustion_raise  # raise or return fallback value
     log: logging.Logger | None = None  # set this to ``None`` to disable logging
 
     def copy(self, **override_kwargs: Any) -> AsyncRetryTemplate[_T]:

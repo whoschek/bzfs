@@ -1493,7 +1493,7 @@ def _add_recv_property_options(
                 props_any = _zfs_get(job, p.src, dataset, config.sources, "property", "all", True, cache)
                 props_filtered = filter_properties(p, props_any, config.include_regexes, config.exclude_regexes)
                 if config is p.zfs_recv_x_config:
-                    props = props_filtered
+                    props: dict[str, str | None] = props_filtered
                 else:
                     user_propnames: list[str] = [name for name in props_filtered if ":" in name or name in multiline_props]
                     sys_propnames = ",".join(name for name in props_filtered if not (":" in name or name in multiline_props))
