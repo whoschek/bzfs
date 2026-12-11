@@ -532,6 +532,7 @@ usage: bzfs [-h]
             [--preserve-properties STRING [STRING ...]]
             [--force-rollback-to-latest-snapshot]
             [--force-rollback-to-latest-common-snapshot]
+            [--force-overwrite-snapshotless-dataset]
             [--force]
             [--force-destroy-dependents]
             [--force-unmount]
@@ -1106,12 +1107,20 @@ usage: bzfs [-h]
 
 <!-- -->
 
+<span id="--force-overwrite-snapshotless-dataset" class="man-option-title">**--force-overwrite-snapshotless-dataset**</span> <a href="#--force-overwrite-snapshotless-dataset" title="Permalink to --force-overwrite-snapshotless-dataset" aria-label="Permalink to --force-overwrite-snapshotless-dataset" class="man-option-permalink">&#x1F517;</a>
+
+- On replication, if the destination dataset already exists yet has zero snapshots, then add the '-F' flag to the use of 'zfs
+  receive' on a full send. Warning: Snapshotless destination datasets can contain valuable live data that will be discarded.
+
+<!-- -->
+
 <span id="--force" class="man-option-title">**--force**</span> <a href="#--force" title="Permalink to --force" aria-label="Permalink to --force" class="man-option-permalink">&#x1F517;</a>
 
 - Same as --force-rollback-to-latest-common-snapshot (see above), except that additionally, if no common snapshot exists,
-  then delete all destination snapshots before starting replication, and proceed without aborting. Without the --force*
-  flags, the destination dataset is treated as append-only, hence no destination snapshot that already exists is deleted, and
-  instead the operation is aborted with an error when encountering a conflicting snapshot.
+  then delete all destination snapshots before starting replication, and proceed without aborting. Implies
+  --force-overwrite-snapshotless-dataset. Without the --force* flags, the destination dataset is treated as append-only,
+  hence no destination snapshot that already exists is deleted, and instead the operation is aborted with an error when
+  encountering a conflicting snapshot.
 
   Analogy: --force-rollback-to-latest-snapshot is a tiny hammer, whereas --force-rollback-to-latest-common-snapshot is a
   medium sized hammer, --force is a large hammer, and --force-destroy-dependents is a very large hammer. Consider using the
@@ -1136,8 +1145,9 @@ usage: bzfs [-h]
 
 <span id="--force-once" class="man-option-title">**--force-once**, **--f1**</span> <a href="#--force-once" title="Permalink to --force-once" aria-label="Permalink to --force-once" class="man-option-permalink">&#x1F517;</a>
 
-- Use the --force option or --force-rollback-to-latest-common-snapshot option at most once to resolve a conflict, then abort
-  with an error on any subsequent conflict. This helps to interactively resolve conflicts, one conflict at a time.
+- Use the --force option or --force-rollback-to-latest-common-snapshot option or --force-overwrite-snapshotless-dataset
+  option at most once to resolve a conflict, then abort with an error on any subsequent conflict. This helps to interactively
+  resolve conflicts, one conflict at a time.
 
 <!-- -->
 

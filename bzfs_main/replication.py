@@ -431,9 +431,7 @@ def _rollback_dst_dataset_if_necessary(
                 f"most recent common snapshot {latest_common_dst_snapshot}. Rollback destination first, "
                 "for example via --force-rollback-to-latest-common-snapshot (or --force) option."
             )
-        if p.force_once:
-            p.force.value = False
-            p.force_rollback_to_latest_common_snapshot.value = False
+        _handle_force_once(p)
         log.info(p.dry(f"{tid} Rolling back destination to most recent common snapshot: %s"), latest_common_dst_snapshot)
         done_checking = done_checking or _check_zfs_dataset_busy(job, dst, dst_dataset)
         cmd = p.split_args(
@@ -472,6 +470,7 @@ def _replicate_dataset_fully(
     p, log = job.params, job.params.log
     src, dst = p.src, p.dst
     latest_common_src_snapshot: str = ""
+    force_overwrite_snapshotless_dataset: bool = bool(p.force_overwrite_snapshotless_dataset) or bool(p.force)
     if latest_dst_snapshot:
         if not p.force:
             die(
@@ -479,9 +478,7 @@ def _replicate_dataset_fully(
                 "destination has at least one snapshot. Aborting. Consider using --force option to first "
                 "delete all existing destination snapshots in order to be able to proceed with replication."
             )
-        if p.force_once:
-            p.force.value = False
-            p.force_rollback_to_latest_common_snapshot.value = False
+        _handle_force_once(p)
         done_checking = done_checking or _check_zfs_dataset_busy(job, dst, dst_dataset)
         # extract SNAPSHOT_TAG from GUID<TAB>DATASET@SNAPSHOT_TAG
         delete_snapshots(job, dst, dst_dataset, snapshot_tags=cut(2, separator="@", lines=dst_snapshots_with_guids))
@@ -519,8 +516,12 @@ def _replicate_dataset_fully(
         send_cmd: list[str] = p.split_args(f"{src.sudo} {p.zfs_program} send", send_opts)
         recv_opts: list[str] = list(p.zfs_full_recv_opts) + recv_resume_opts
         recv_opts, set_opts = _add_recv_property_options(job, True, recv_opts, src_dataset, props_cache)
+        recv_f_flag: str = ""
+        if job.dst_dataset_exists[dst_dataset] and force_overwrite_snapshotless_dataset:
+            recv_f_flag = "-F"
+            _handle_force_once(p)
         recv_cmd: list[str] = p.split_args(
-            f"{dst.sudo} {p.zfs_program} receive -F",
+            f"{dst.sudo} {p.zfs_program} receive {recv_f_flag}",
             p.dry_run_recv,
             recv_opts,
             POSIX_END_OF_OPTIONS,
@@ -692,6 +693,13 @@ def _replicate_dataset_incrementally(
         continuity.promote_and_gc_bookmarks(job, src)
     _zfs_set(job, set_opts, dst, dst_dataset)
     return latest_common_src_snapshot
+
+
+def _handle_force_once(p: Params) -> None:
+    if p.force_once:
+        p.force.value = False
+        p.force_rollback_to_latest_common_snapshot.value = False
+        p.force_overwrite_snapshotless_dataset.value = False
 
 
 def _format_size(num_bytes: int) -> str:

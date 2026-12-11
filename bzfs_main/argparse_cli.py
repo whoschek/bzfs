@@ -776,10 +776,16 @@ $ {PROG_NAME} tank1/foo/bar tank2/boo/bar --dryrun --recursive --force --delete-
         help="Before replication, delete destination ZFS snapshots that are more recent than the most recent common "
              "snapshot ('conflicting snapshots'), via 'zfs rollback'. Do no rollback if no common snapshot exists.\n\n")
     parser.add_argument(
+        "--force-overwrite-snapshotless-dataset", action="store_true",
+        help="On replication, if the destination dataset already exists yet has zero snapshots, then add the '-F' flag "
+             "to the use of 'zfs receive' on a full send. Warning: Snapshotless destination datasets can contain valuable "
+             "live data that will be discarded.\n\n")
+    parser.add_argument(
         "--force", action="store_true",
         help="Same as --force-rollback-to-latest-common-snapshot (see above), except that additionally, if no common "
              "snapshot exists, then delete all destination snapshots before starting replication, and proceed "
-             "without aborting. Without the --force* flags, the destination dataset is treated as append-only, hence "
+             "without aborting. Implies --force-overwrite-snapshotless-dataset. "
+             "Without the --force* flags, the destination dataset is treated as append-only, hence "
              "no destination snapshot that already exists is deleted, and instead the operation is aborted with an "
              "error when encountering a conflicting snapshot.\n\n"
              "Analogy: --force-rollback-to-latest-snapshot is a tiny hammer, whereas "
@@ -797,7 +803,8 @@ $ {PROG_NAME} tank1/foo/bar tank2/boo/bar --dryrun --recursive --force --delete-
              "use of 'zfs rollback' and 'zfs destroy'.\n\n")
     parser.add_argument(
         "--force-once", "--f1", action="store_true",
-        help="Use the --force option or --force-rollback-to-latest-common-snapshot option at most once to resolve a "
+        help="Use the --force option or --force-rollback-to-latest-common-snapshot option or "
+             "--force-overwrite-snapshotless-dataset option at most once to resolve a "
              "conflict, then abort with an error on any subsequent conflict. This helps to interactively resolve "
              "conflicts, one conflict at a time.\n\n")
     parser.add_argument(

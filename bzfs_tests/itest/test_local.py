@@ -785,6 +785,71 @@ class LocalTestCase(IntegrationTestCase):
             ],
         )
 
+    def test_full_replication_to_missing_destination_succeeds_without_recv_force_when_overwrite_is_authorized(self) -> None:
+        """With --force-overwrite-snapshotless-dataset set, full replication to a missing destination dataset must succeed
+        without passing -F to `zfs recv`. The received snapshot must have the same GUID as the source snapshot.
+        """
+        tag = fix("s1")
+        src_snap = take_snapshot(ibase.SRC_ROOT_DATASET, tag)
+        dst = ibase.DST_ROOT_DATASET + "/new"
+        self.assertFalse(dataset_exists(dst))
+
+        # The parent dataset exists. Pass --force-overwrite-snapshotless-dataset and expect the full receive to
+        # create the new dataset with an @s1 snapshot whose GUID matches the source snapshot.
+        job = self.run_bzfs(ibase.SRC_ROOT_DATASET, dst, "-v", overwrite_snapshotless_dataset=True)
+        self.assertEqual(snapshot_property(src_snap, "guid"), snapshot_property(dst + "@" + tag, "guid"))
+
+        # Verify that bzfs omitted -F from the executed `zfs recv` command.
+        log_text = Path(job.params.log_params.log_file).read_text(encoding="utf-8")
+        pipelines = [line for line in log_text.splitlines() if "Executing:" in line and "zfs receive " in line]
+        self.assertEqual(1, len(pipelines), pipelines)
+        recv_args = pipelines[0].split("zfs receive ", 1)[1]
+        self.assertIn(" -- ", recv_args)
+        recv_opts = recv_args.split(" -- ", 1)[0]
+        self.assertNotIn("F", recv_opts)
+
+    def test_force_overwrite_snapshotless_dataset(self) -> None:
+        """Check overwrite permissions for a destination that starts snapshotless and later has a conflicting snapshot.
+
+        The destination parent dataset exists before the first send and has no receive_resume_token. Resume is enabled.
+        Its destination child dataset has a snapshot and is outside the nonrecursive replication.
+        """
+        source_snap = take_snapshot(ibase.SRC_ROOT_DATASET, fix("s1"))
+        source_guid = snapshot_property(source_snap, "guid")
+        dst_snap = ibase.DST_ROOT_DATASET + "@" + fix("s1")
+        child_snap = take_snapshot(create_filesystem(ibase.DST_ROOT_DATASET, "keep"), fix("child"))
+        child_guid = snapshot_property(child_snap, "guid")
+
+        # Neither --force nor --force-overwrite-snapshotless-dataset is set. bzfs omits -F, so `zfs recv` rejects
+        # this fresh full send for the pre-existing parent dataset, thus expect bzfs to exit with status 1. The parent
+        # dataset must still have no snapshots, and the child dataset's snapshot must retain its original GUID.
+        self.run_bzfs(
+            ibase.SRC_ROOT_DATASET, ibase.DST_ROOT_DATASET, overwrite_snapshotless_dataset=False, expected_status=1
+        )
+        self.assert_snapshot_names(ibase.DST_ROOT_DATASET, [])
+        self.assertEqual(child_guid, snapshot_property(child_snap, "guid"))
+
+        # Repeat with --force-overwrite-snapshotless-dataset alone. The parent dataset has zero snapshots of its own,
+        # so bzfs supplies `zfs recv -F`. The parent dataset's @s1 must match the source @s1 by GUID, and keep@child
+        # must retain its GUID.
+        self.run_bzfs(ibase.SRC_ROOT_DATASET, ibase.DST_ROOT_DATASET, overwrite_snapshotless_dataset=True)
+        self.assertEqual(source_guid, snapshot_property(dst_snap, "guid"))
+        self.assertEqual(child_guid, snapshot_property(child_snap, "guid"))
+
+        other_src = create_filesystem(ibase.SRC_ROOT_DATASET, "other")
+        other_snap = take_snapshot(other_src, fix("s1"))
+        # The second source and the destination each have one @s1, with different GUIDs. They have no common snapshot,
+        # and --force-overwrite-snapshotless-dataset does not authorize deleting the destination's @s1. Expect bzfs
+        # to abort with DIE_STATUS before starting a receive. Check that @s1 retains its original GUID.
+        self.run_bzfs(other_src, ibase.DST_ROOT_DATASET, overwrite_snapshotless_dataset=True, expected_status=DIE_STATUS)
+        self.assertEqual(source_guid, snapshot_property(dst_snap, "guid"))
+
+        # Pass --force without --force-overwrite-snapshotless-dataset. This authorizes both deleting the conflicting @s1
+        # and running `zfs recv -F` into the now snapshotless parent dataset. Check that @s1 has the replacement
+        # snapshot's GUID.
+        self.run_bzfs(other_src, ibase.DST_ROOT_DATASET, "--force", overwrite_snapshotless_dataset=False)
+        self.assertEqual(snapshot_property(other_snap, "guid"), snapshot_property(dst_snap, "guid"))
+
     def test_basic_replication_flat_simple(self) -> None:
         self.setup_basic()
         for i in range(3):
@@ -1804,7 +1869,11 @@ class LocalTestCase(IntegrationTestCase):
 
     def test_basic_replication_flat_simple_using_main(self) -> None:
         self.setup_basic()
-        with patch("sys.argv", ["bzfs.py", ibase.SRC_ROOT_DATASET, ibase.DST_ROOT_DATASET] + self.log_dir_opt()):
+        with patch(
+            "sys.argv",
+            ["bzfs.py", "--force-overwrite-snapshotless-dataset", ibase.SRC_ROOT_DATASET, ibase.DST_ROOT_DATASET]
+            + self.log_dir_opt(),
+        ):
             bzfs.main()
         self.assert_snapshots(ibase.DST_ROOT_DATASET, 3, "s")
 
@@ -3729,6 +3798,7 @@ class LocalTestCase(IntegrationTestCase):
                     self.run_bzfs(
                         ibase.SRC_ROOT_DATASET,
                         ibase.DST_ROOT_DATASET,
+                        overwrite_snapshotless_dataset=False,
                         retries=1,
                         error_injection_triggers={"before": counter},
                         param_injection_triggers={"full_zfs_send_params": {"inject_dst_pipe_fail": True}},
@@ -3739,6 +3809,7 @@ class LocalTestCase(IntegrationTestCase):
                         ibase.SRC_ROOT_DATASET,
                         ibase.DST_ROOT_DATASET,
                         "-v",
+                        overwrite_snapshotless_dataset=False,
                         expected_status=1,
                         inject_params={"inject_dst_pipe_fail": True},
                     )
@@ -3746,20 +3817,49 @@ class LocalTestCase(IntegrationTestCase):
                     self.assertTrue(dataset_exists(ibase.DST_ROOT_DATASET))
                     self.assert_snapshots(ibase.DST_ROOT_DATASET, 0, "s")
                     if i == 1:
-                        self.run_bzfs(ibase.SRC_ROOT_DATASET, ibase.DST_ROOT_DATASET)
+                        self.run_bzfs(ibase.SRC_ROOT_DATASET, ibase.DST_ROOT_DATASET, overwrite_snapshotless_dataset=False)
                     else:
                         destroy(snapshots(ibase.SRC_ROOT_DATASET)[0])
                         self.create_resumable_snapshots(1, 2)
                         self.assertTrue(dataset_exists(ibase.DST_ROOT_DATASET))
                         if i == 2:
-                            self.run_bzfs(ibase.SRC_ROOT_DATASET, ibase.DST_ROOT_DATASET, expected_status=255)
+                            self.run_bzfs(
+                                ibase.SRC_ROOT_DATASET,
+                                ibase.DST_ROOT_DATASET,
+                                overwrite_snapshotless_dataset=False,
+                                expected_status=255,
+                            )
                             # cannot resume send: 'wb_src/tmp/src@s1' is no longer the same snapshot used in the initial send
                             self.assertFalse(dataset_exists(ibase.DST_ROOT_DATASET))
-                            self.run_bzfs(ibase.SRC_ROOT_DATASET, ibase.DST_ROOT_DATASET)
+                            self.run_bzfs(
+                                ibase.SRC_ROOT_DATASET, ibase.DST_ROOT_DATASET, overwrite_snapshotless_dataset=False
+                            )
                         else:
-                            self.run_bzfs(ibase.SRC_ROOT_DATASET, ibase.DST_ROOT_DATASET, retries=1)
+                            self.run_bzfs(
+                                ibase.SRC_ROOT_DATASET,
+                                ibase.DST_ROOT_DATASET,
+                                overwrite_snapshotless_dataset=False,
+                                retries=1,
+                            )
                 self.assert_receive_resume_token(ibase.DST_ROOT_DATASET, exists=False)
                 self.assert_snapshots(ibase.DST_ROOT_DATASET, 1, "s")
+
+    def test_send_full_resume_recv_overwrite_snapshotless_dataset(self) -> None:
+        """Check that --force-overwrite-snapshotless-dataset suffices to complete an interrupted full overwrite."""
+        if not is_zpool_recv_resume_feature_enabled_or_active():
+            self.skipTest("No recv resume zfs feature is available")
+        self.create_resumable_snapshots(1, 2)
+        src_snap = ibase.SRC_ROOT_DATASET + "@" + fix("s1")
+        dst_snap = ibase.DST_ROOT_DATASET + "@" + fix("s1")
+        # The destination already exists with zero snapshots. Truncate the full @s1 stream into `zfs recv -sF`
+        # so the destination holds a receive_resume_token for @s1 before the snapshot itself has been created.
+        self.generate_recv_resume_token(None, src_snap, ibase.DST_ROOT_DATASET)
+        # Resume is enabled and @s1 is still selected. bzfs can use `zfs send -t` with the saved receive_resume_token
+        # and --force-overwrite-snapshotless-dataset alone for `zfs recv -F`. A cleared receive_resume_token and
+        # matching @s1 GUIDs verify that the destination received the source snapshot.
+        self.run_bzfs(ibase.SRC_ROOT_DATASET, ibase.DST_ROOT_DATASET, overwrite_snapshotless_dataset=True)
+        self.assert_receive_resume_token(ibase.DST_ROOT_DATASET, exists=False)
+        self.assertEqual(snapshot_property(src_snap, "guid"), snapshot_property(dst_snap, "guid"))
 
     def test_send_full_resume_recv_raw_token_replans_non_raw(self) -> None:
         """Verify a raw full token is aborted before replanning in requested non-raw mode.
@@ -5905,12 +6005,15 @@ class LocalTestCase(IntegrationTestCase):
                 self.assertTrue(found_msg, "No bzfs syslog message was found")
 
     def test_main(self) -> None:
+        """Run the public entry point with a new destination so the first full receive uses CLI defaults."""
         self.setup_basic()
         with self.assertRaises(SystemExit):
             bzfs.main()
         with self.assertRaises(SystemExit):
             bzfs.run_main(bzfs.argument_parser().parse_args(["xxxx", ibase.DST_ROOT_DATASET]))
-        bzfs.run_main(bzfs.argument_parser().parse_args([ibase.SRC_ROOT_DATASET, ibase.DST_ROOT_DATASET]))
+        dst = ibase.DST_ROOT_DATASET + "/new"
+        bzfs.run_main(bzfs.argument_parser().parse_args([ibase.SRC_ROOT_DATASET, dst]))
+        self.assert_snapshots(dst, 3, "s")
 
     def test_ssh_program_must_not_be_disabled_in_nonlocal_mode(self) -> None:
         if not self.param or self.param.get("ssh_mode", "local") == "local" or SSH_PROGRAM != "ssh":

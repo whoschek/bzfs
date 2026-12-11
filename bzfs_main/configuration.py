@@ -289,6 +289,9 @@ class Params:
             args.force_rollback_to_latest_common_snapshot
         )
         self.force: Final[SynchronizedBool] = SynchronizedBool(args.force)
+        self.force_overwrite_snapshotless_dataset: Final[SynchronizedBool] = SynchronizedBool(
+            args.force_overwrite_snapshotless_dataset
+        )
         self.force_once: Final[bool] = args.force_once
         self.force_unmount: Final[str] = "-f" if args.force_unmount else ""
         self.force_hard: Final[str] = "-R" if args.force_destroy_dependents else ""
