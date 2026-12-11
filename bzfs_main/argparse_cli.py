@@ -776,10 +776,17 @@ $ {PROG_NAME} tank1/foo/bar tank2/boo/bar --dryrun --recursive --force --delete-
         help="Before replication, delete destination ZFS snapshots that are more recent than the most recent common "
              "snapshot ('conflicting snapshots'), via 'zfs rollback'. Do no rollback if no common snapshot exists.\n\n")
     parser.add_argument(
+        "--force-overwrite-snapshotless-dataset", action="store_true",
+        help="On replication, if the destination dataset already exists yet has zero snapshots, then add the '-F' flag "
+             "to the use of 'zfs receive' on a full send. Warning: Snapshotless destination datasets can contain valuable "
+             "live data that will be discarded. Note that the 'zfs allow' permission 'receive:append' rejects any use of "
+             "the -F flag. Also see https://openzfs.github.io/openzfs-docs/man/master/8/zfs-allow.8.html\n\n")
+    parser.add_argument(
         "--force", action="store_true",
         help="Same as --force-rollback-to-latest-common-snapshot (see above), except that additionally, if no common "
              "snapshot exists, then delete all destination snapshots before starting replication, and proceed "
-             "without aborting. Without the --force* flags, the destination dataset is treated as append-only, hence "
+             "without aborting. Implies --force-overwrite-snapshotless-dataset. "
+             "Without the --force* flags, the destination dataset is treated as append-only, hence "
              "no destination snapshot that already exists is deleted, and instead the operation is aborted with an "
              "error when encountering a conflicting snapshot.\n\n"
              "Analogy: --force-rollback-to-latest-snapshot is a tiny hammer, whereas "
@@ -797,9 +804,9 @@ $ {PROG_NAME} tank1/foo/bar tank2/boo/bar --dryrun --recursive --force --delete-
              "use of 'zfs rollback' and 'zfs destroy'.\n\n")
     parser.add_argument(
         "--force-once", "--f1", action="store_true",
-        help="Use the --force option or --force-rollback-to-latest-common-snapshot option at most once to resolve a "
-             "conflict, then abort with an error on any subsequent conflict. This helps to interactively resolve "
-             "conflicts, one conflict at a time.\n\n")
+        help="Use the --force option or --force-rollback-to-latest-common-snapshot option or "
+             "--force-overwrite-snapshotless-dataset option at most once to resolve a conflict, then abort with an error "
+             "on any subsequent conflict. This helps to interactively resolve conflicts, one conflict at a time.\n\n")
     parser.add_argument(
         "--skip-parent", action="store_true",
         help="During replication and deletion, skip processing of the SRC_DATASET and DST_DATASET and only process "
@@ -1111,15 +1118,16 @@ $ {PROG_NAME} tank1/foo/bar tank2/boo/bar --dryrun --recursive --force --delete-
     parser.add_argument(
         "--no-privilege-elevation", "-p", action="store_true",
         help="Do not attempt to run state changing ZFS operations 'zfs create/rollback/destroy/send/receive/snapshot' as "
-             "root (via 'sudo -u root' elevation granted by administrators appending the following to /etc/sudoers: "
-             "`<NON_ROOT_USER_NAME> ALL=NOPASSWD:/path/to/zfs`\n\n"
+             "root (via 'sudo -u root' elevation granted by administrators appending "
+             "`<NON_ROOT_USER_NAME> ALL=NOPASSWD:/path/to/zfs` to /etc/sudoers).`\n\n"
              "Instead, the --no-privilege-elevation flag is for non-root users that have been granted corresponding "
              "ZFS permissions by administrators via 'zfs allow' delegation mechanism, like so: "
              "sudo zfs allow -u $SRC_NON_ROOT_USER_NAME snapshot,destroy,send,bookmark,hold $SRC_DATASET; "
              "sudo zfs allow -u $DST_NON_ROOT_USER_NAME mount,create,receive,rollback,destroy $DST_DATASET_OR_POOL.\n\n"
              "If you do not plan to use the --force* flags and --delete-* CLI options then ZFS permissions "
              "'rollback,destroy' can be omitted, arriving at the absolutely minimal set of required destination "
-             "permissions: `mount,create,receive`.\n\n"
+             "permissions: `mount,create,receive` (or `mount,create,receive:append` if destination datasets already "
+             "contain at least one snapshot).\n\n"
              "For extra security $SRC_NON_ROOT_USER_NAME should be different than $DST_NON_ROOT_USER_NAME, i.e. the "
              "sending Unix user on the source and the receiving Unix user at the destination should be separate Unix "
              "user accounts with separate private keys even if both accounts reside on the same machine, per the "

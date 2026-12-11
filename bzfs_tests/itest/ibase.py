@@ -268,6 +268,7 @@ class IntegrationTestCase(ParametrizedTestCase):
         dry_run: bool | None = None,
         no_create_bookmark: bool = False,
         no_use_bookmark: bool = False,
+        overwrite_snapshotless_dataset: bool = True,
         skip_on_error: str = "fail",
         retries: int = 0,
         expected_status: int | list[int] = 0,
@@ -295,6 +296,8 @@ class IntegrationTestCase(ParametrizedTestCase):
         reuse_ssh_connection: bool | None = None,
     ) -> bzfs.Job | bzfs_jobrunner.Job:
         args = list(arguments)
+        if overwrite_snapshotless_dataset:
+            args.append("--force-overwrite-snapshotless-dataset")
         src_host: list[str] = [] if use_jobrunner else ["--ssh-src-host", src_host_str]
         dst_host: list[str] = [] if use_jobrunner else ["--ssh-dst-host", dst_host_str]
         src_port = ["--ssh-src-port", SSH_DEFAULT_PORT if port is None else port]

@@ -532,6 +532,7 @@ usage: bzfs [-h]
             [--preserve-properties STRING [STRING ...]]
             [--force-rollback-to-latest-snapshot]
             [--force-rollback-to-latest-common-snapshot]
+            [--force-overwrite-snapshotless-dataset]
             [--force]
             [--force-destroy-dependents]
             [--force-unmount]
@@ -1106,12 +1107,22 @@ usage: bzfs [-h]
 
 <!-- -->
 
+<span id="--force-overwrite-snapshotless-dataset" class="man-option-title">**--force-overwrite-snapshotless-dataset**</span> <a href="#--force-overwrite-snapshotless-dataset" title="Permalink to --force-overwrite-snapshotless-dataset" aria-label="Permalink to --force-overwrite-snapshotless-dataset" class="man-option-permalink">&#x1F517;</a>
+
+- On replication, if the destination dataset already exists yet has zero snapshots, then add the '-F' flag to the use of 'zfs
+  receive' on a full send. Warning: Snapshotless destination datasets can contain valuable live data that will be discarded.
+  Note that the 'zfs allow' permission 'receive:append' rejects any use of the -F flag. Also see
+  https://openzfs.github.io/openzfs-docs/man/master/8/zfs-allow.8.html
+
+<!-- -->
+
 <span id="--force" class="man-option-title">**--force**</span> <a href="#--force" title="Permalink to --force" aria-label="Permalink to --force" class="man-option-permalink">&#x1F517;</a>
 
 - Same as --force-rollback-to-latest-common-snapshot (see above), except that additionally, if no common snapshot exists,
-  then delete all destination snapshots before starting replication, and proceed without aborting. Without the --force*
-  flags, the destination dataset is treated as append-only, hence no destination snapshot that already exists is deleted, and
-  instead the operation is aborted with an error when encountering a conflicting snapshot.
+  then delete all destination snapshots before starting replication, and proceed without aborting. Implies
+  --force-overwrite-snapshotless-dataset. Without the --force* flags, the destination dataset is treated as append-only,
+  hence no destination snapshot that already exists is deleted, and instead the operation is aborted with an error when
+  encountering a conflicting snapshot.
 
   Analogy: --force-rollback-to-latest-snapshot is a tiny hammer, whereas --force-rollback-to-latest-common-snapshot is a
   medium sized hammer, --force is a large hammer, and --force-destroy-dependents is a very large hammer. Consider using the
@@ -1136,8 +1147,9 @@ usage: bzfs [-h]
 
 <span id="--force-once" class="man-option-title">**--force-once**, **--f1**</span> <a href="#--force-once" title="Permalink to --force-once" aria-label="Permalink to --force-once" class="man-option-permalink">&#x1F517;</a>
 
-- Use the --force option or --force-rollback-to-latest-common-snapshot option at most once to resolve a conflict, then abort
-  with an error on any subsequent conflict. This helps to interactively resolve conflicts, one conflict at a time.
+- Use the --force option or --force-rollback-to-latest-common-snapshot option or --force-overwrite-snapshotless-dataset
+  option at most once to resolve a conflict, then abort with an error on any subsequent conflict. This helps to interactively
+  resolve conflicts, one conflict at a time.
 
 <!-- -->
 
@@ -1507,8 +1519,7 @@ usage: bzfs [-h]
 <span id="--no-privilege-elevation" class="man-option-title">**--no-privilege-elevation**, **-p**</span> <a href="#--no-privilege-elevation" title="Permalink to --no-privilege-elevation" aria-label="Permalink to --no-privilege-elevation" class="man-option-permalink">&#x1F517;</a>
 
 - Do not attempt to run state changing ZFS operations 'zfs create/rollback/destroy/send/receive/snapshot' as root (via 'sudo
-  -u root' elevation granted by administrators appending the following to /etc/sudoers: `<NON_ROOT_USER_NAME>
-  ALL=NOPASSWD:/path/to/zfs`
+  -u root' elevation granted by administrators appending `<NON_ROOT_USER_NAME> ALL=NOPASSWD:/path/to/zfs` to /etc/sudoers).`
 
   Instead, the --no-privilege-elevation flag is for non-root users that have been granted corresponding ZFS permissions by
   administrators via 'zfs allow' delegation mechanism, like so: sudo zfs allow -u $SRC_NON_ROOT_USER_NAME
@@ -1516,7 +1527,8 @@ usage: bzfs [-h]
   mount,create,receive,rollback,destroy $DST_DATASET_OR_POOL.
 
   If you do not plan to use the --force* flags and --delete-* CLI options then ZFS permissions 'rollback,destroy' can be
-  omitted, arriving at the absolutely minimal set of required destination permissions: `mount,create,receive`.
+  omitted, arriving at the absolutely minimal set of required destination permissions: `mount,create,receive` (or
+  `mount,create,receive:append` if destination datasets already contain at least one snapshot).
 
   For extra security $SRC_NON_ROOT_USER_NAME should be different than $DST_NON_ROOT_USER_NAME, i.e. the sending Unix user on
   the source and the receiving Unix user at the destination should be separate Unix user accounts with separate private keys
