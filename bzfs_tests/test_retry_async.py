@@ -38,6 +38,7 @@ from unittest.mock import (
 )
 
 from bzfs_main.util.retry import (
+    NO_CALL_CONTEXT,
     NO_LOGGER,
     AsyncRetryTemplate,
     AttemptOutcome,
@@ -130,6 +131,7 @@ class TestAsyncCallWithRetries(unittest.IsolatedAsyncioTestCase):
             policy=RetryPolicy.no_retries().copy(timing=timing),
             log=None,
             previous_outcomes=(),
+            call_context=None,
         )
         with patch("asyncio.sleep", new=AsyncMock()) as mock_sleep:
             await timing.sleep_async(sleep_nanos, retry)
@@ -1208,6 +1210,7 @@ class TestAsyncCallWithRetries(unittest.IsolatedAsyncioTestCase):
             policy=RetryPolicy.no_retries().copy(timing=timing),
             log=None,
             previous_outcomes=(),
+            call_context=None,
         )
         with patch("asyncio.sleep", new=AsyncMock()) as mock_sleep:
             await timing.sleep_async(sleep_nanos, retry)
@@ -1226,6 +1229,7 @@ class TestAsyncCallWithRetries(unittest.IsolatedAsyncioTestCase):
             policy=RetryPolicy.no_retries().copy(timing=timing),
             log=None,
             previous_outcomes=(),
+            call_context=None,
         )
         with (
             patch("asyncio.sleep", new=AsyncMock()) as mock_sleep,
@@ -1248,6 +1252,7 @@ class TestAsyncCallWithRetries(unittest.IsolatedAsyncioTestCase):
             policy=RetryPolicy.no_retries().copy(timing=timing),
             log=None,
             previous_outcomes=(),
+            call_context=None,
         )
         self.assertTrue(timing.is_terminated(retry))
         termination_event.is_set.assert_called_once()
@@ -1270,6 +1275,7 @@ class TestAsyncCallWithRetries(unittest.IsolatedAsyncioTestCase):
             policy=RetryPolicy.no_retries().copy(timing=timing),
             log=None,
             previous_outcomes=(),
+            call_context=None,
         )
 
         async def fake_wait_for(awaitable: Awaitable[object], *, timeout: float) -> None:
@@ -1305,6 +1311,7 @@ class TestAsyncCallWithRetries(unittest.IsolatedAsyncioTestCase):
             policy=RetryPolicy.no_retries().copy(timing=timing),
             log=None,
             previous_outcomes=(),
+            call_context=None,
         )
 
         mock_wait_for = AsyncMock(side_effect=asyncio.TimeoutError)
@@ -1333,6 +1340,7 @@ class TestAsyncCallWithRetries(unittest.IsolatedAsyncioTestCase):
             policy=RetryPolicy.no_retries().copy(timing=roundtripped),
             log=None,
             previous_outcomes=(),
+            call_context=None,
         )
         self.assertFalse(roundtripped.is_terminated(retry))
 
@@ -1340,6 +1348,25 @@ class TestAsyncCallWithRetries(unittest.IsolatedAsyncioTestCase):
 #############################################################################
 class TestAsyncRetryTemplateCall(unittest.IsolatedAsyncioTestCase):
     """Unit tests for the async callable facade of AsyncRetryTemplate."""
+
+    async def test_call_context(self) -> None:
+        """Checks that the operation name survives a retry and overrides apply to just one call."""
+        seen: list[object] = []
+
+        async def fn(retry: Retry) -> object:
+            if retry.count == 0:
+                raise RetryableError("transient")
+            return retry.call_context
+
+        template: AsyncRetryTemplate[object] = AsyncRetryTemplate(
+            policy=RetryPolicy(max_retries=1, max_sleep_secs=0),
+            call_context="replicate",
+            after_attempt=lambda outcome: seen.append(outcome.retry.call_context),
+        )
+        self.assertEqual("snapshot", await template.call_with_retries(fn, call_context="snapshot"))
+        self.assertEqual(["snapshot", "snapshot"], seen)
+        self.assertIsNone(await template.call_with_retries(fn, call_context=NO_CALL_CONTEXT))
+        self.assertEqual("replicate", await template.call_with_retries(fn))
 
     async def test_default_fn_raises_not_implemented_error(self) -> None:
         """Ensures the default async template callable requires an explicit fn."""

@@ -508,7 +508,12 @@ class RetryIntegrationExamples(unittest.TestCase):
         )
 
     def demo_prometheus_metrics(self) -> None:
-        """Demonstrates collecting retry latency/failure metrics via an `after_attempt` Prometheus textfile exporter."""
+        """Demonstrates collecting retry latency/failure metrics via an `after_attempt` Prometheus textfile exporter;
+        Also demonstrates passing Prometheus labels once per invocation via `call_context` parameter."""
+
+        from dataclasses import (
+            dataclass,
+        )
 
         import prometheus_client  # type: ignore[import-not-found]  # https://github.com/prometheus/client_python
 
@@ -519,12 +524,17 @@ class RetryIntegrationExamples(unittest.TestCase):
             multi_after_attempt,
         )
 
+        @dataclass(frozen=True)
+        class RequestLabels:
+            """Prometheus labels."""
+
+            service: str
+            method: str
+            route: str  # keep low-cardinality labels; avoid full URLs / user ids
+
         # Production services typically expose metrics to Prometheus via either an HTTP /metrics endpoint, or by writing a
         # `.prom` file for the node_exporter textfile collector. This example uses the textfile approach.
         registry = prometheus_client.CollectorRegistry()
-        service: Final[str] = "widgets-api"
-        method: Final[str] = "GET"
-        route: Final[str] = "/v1/widgets/{id}"  # keep low-cardinality labels; avoid full URLs / user ids
 
         call_outcomes_total = prometheus_client.Counter(
             "web_client_call_outcomes_total",
@@ -575,8 +585,6 @@ class RetryIntegrationExamples(unittest.TestCase):
             registry=registry,
         )
 
-        labels: dict[str, str] = {"service": service, "method": method, "route": route}
-
         # In production you'd usually export periodically from a background task/thread, but this example keeps everything
         # within `after_attempt` for simplicity.
         prom_path: str = "/var/lib/node_exporter/textfile_collector/web_client_retry.prom"
@@ -585,6 +593,9 @@ class RetryIntegrationExamples(unittest.TestCase):
 
         def after_attempt_prometheus(outcome: AttemptOutcome) -> None:
             nonlocal last_export_time_nanos
+            context = outcome.retry.call_context
+            assert isinstance(context, RequestLabels)
+            labels: dict[str, str] = {"service": context.service, "method": context.method, "route": context.route}
 
             # Outcome labels:
             # - per-attempt: success / retryable_error / exhausted / giveup / terminated
@@ -661,7 +672,20 @@ class RetryIntegrationExamples(unittest.TestCase):
         )
         after_attempt = multi_after_attempt([after_attempt_log_failure, after_attempt_prometheus])
         log = logging.getLogger(__name__)
-        _result: str = call_with_retries(fn=web_call, policy=retry_policy, after_attempt=after_attempt, log=log)
+        _result1: str = call_with_retries(
+            fn=web_call,
+            policy=retry_policy,
+            after_attempt=after_attempt,
+            log=log,
+            call_context=RequestLabels("widgets-api", "GET", "/v1/widgets/{id}"),
+        )
+        _result2: str = call_with_retries(
+            fn=lambda _retry: "ok",  # inventory lookup succeeds on the first attempt
+            policy=retry_policy,
+            after_attempt=after_attempt,
+            log=log,
+            call_context=RequestLabels("inventory-api", "HEAD", "/v1/items/{sku}"),
+        )
 
 
 #############################################################################
@@ -701,6 +725,7 @@ class TestMiscBackoffStrategies(unittest.TestCase):
             policy=policy,
             log=None,
             previous_outcomes=(),
+            call_context=None,
         )
         err = RetryableError("fail")
         rng = random.Random(0)
@@ -730,6 +755,7 @@ class TestMiscBackoffStrategies(unittest.TestCase):
             policy=policy,
             log=None,
             previous_outcomes=(),
+            call_context=None,
         )
         err = RetryableError("fail")
         setattr(err, "retry_after_nanos", 500)  # noqa: B010
@@ -761,6 +787,7 @@ class TestMiscBackoffStrategies(unittest.TestCase):
             policy=policy,
             log=None,
             previous_outcomes=(),
+            call_context=None,
         )
         elapsed_nanos: int = policy.max_elapsed_nanos - 300
 
@@ -800,6 +827,7 @@ class TestMiscBackoffStrategies(unittest.TestCase):
             policy=policy,
             log=None,
             previous_outcomes=(),
+            call_context=None,
         )
         err = RetryableError("fail")
 
@@ -833,6 +861,7 @@ class TestMiscBackoffStrategies(unittest.TestCase):
             policy=policy,
             log=None,
             previous_outcomes=(),
+            call_context=None,
         )
         err = RetryableError("fail")
         rng = random.Random(0)
@@ -905,6 +934,7 @@ class TestMiscBackoffStrategies(unittest.TestCase):
             policy=policy,
             log=None,
             previous_outcomes=(),
+            call_context=None,
         )
         err = RetryableError("fail")
         rng = random.Random(0)
@@ -937,6 +967,7 @@ class TestMiscBackoffStrategies(unittest.TestCase):
             policy=policy,
             log=None,
             previous_outcomes=(),
+            call_context=None,
         )
         err = RetryableError("fail")
         rng = random.Random(0)
@@ -969,6 +1000,7 @@ class TestMiscBackoffStrategies(unittest.TestCase):
             policy=policy,
             log=None,
             previous_outcomes=(),
+            call_context=None,
         )
         err = RetryableError("fail")
         rng = random.Random(0)
@@ -997,6 +1029,7 @@ class TestMiscBackoffStrategies(unittest.TestCase):
             policy=policy,
             log=None,
             previous_outcomes=(),
+            call_context=None,
         )
         try:
             raise RetryableError("fail") from ValueError("boom")
@@ -1023,6 +1056,7 @@ class TestMiscBackoffStrategies(unittest.TestCase):
             policy=policy,
             log=None,
             previous_outcomes=(),
+            call_context=None,
         )
         err = RetryableError("fail")
         context = BackoffContext(retry, 123, random.Random(0), 50, err)

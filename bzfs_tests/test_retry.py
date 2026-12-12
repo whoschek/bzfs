@@ -46,6 +46,7 @@ if sys.version_info >= (3, 11):
 
 from bzfs_main.util.retry import (
     INFINITY_MAX_RETRIES,
+    NO_CALL_CONTEXT,
     NO_LOGGER,
     AttemptOutcome,
     BackoffContext,
@@ -102,6 +103,7 @@ class TestSleep(unittest.TestCase):
             policy=RetryPolicy.no_retries().copy(timing=timing),
             log=None,
             previous_outcomes=(),
+            call_context=None,
         )
         with (
             patch("bzfs_main.util.retry.time.sleep") as mock_sleep,
@@ -126,6 +128,7 @@ class TestSleep(unittest.TestCase):
             policy=RetryPolicy.no_retries().copy(timing=timing),
             log=None,
             previous_outcomes=(),
+            call_context=None,
         )
         with patch("bzfs_main.util.retry.time.sleep") as mock_sleep:
             with patch.object(termination_event, "wait") as mock_wait:
@@ -150,6 +153,7 @@ class TestRetryTiming(unittest.TestCase):
             policy=RetryPolicy.no_retries().copy(timing=timing),
             log=None,
             previous_outcomes=(),
+            call_context=None,
         )
         with (
             patch("bzfs_main.util.retry.time.sleep") as mock_sleep,
@@ -174,6 +178,7 @@ class TestRetryTiming(unittest.TestCase):
             policy=RetryPolicy.no_retries().copy(timing=timing),
             log=None,
             previous_outcomes=(),
+            call_context=None,
         )
         self.assertTrue(timing.is_terminated(retry))
         termination_event.is_set.assert_called_once()
@@ -190,6 +195,7 @@ class TestRetryTiming(unittest.TestCase):
             policy=RetryPolicy.no_retries().copy(timing=timing),
             log=None,
             previous_outcomes=(),
+            call_context=None,
         )
         timing.on_before_attempt(retry)
 
@@ -205,6 +211,7 @@ class TestRetryTiming(unittest.TestCase):
             policy=RetryPolicy.no_retries().copy(timing=timing),
             log=None,
             previous_outcomes=(),
+            call_context=None,
         )
         with self.assertRaises(RetryableError) as cm:
             timing.on_before_attempt(retry)
@@ -223,6 +230,7 @@ class TestRetryTiming(unittest.TestCase):
             policy=RetryPolicy.no_retries().copy(timing=timing),
             log=None,
             previous_outcomes=(),
+            call_context=None,
         )
         self.assertFalse(timing.is_terminated(retry))
 
@@ -239,6 +247,7 @@ class TestRetryTiming(unittest.TestCase):
             policy=RetryPolicy.no_retries().copy(timing=roundtripped),
             log=None,
             previous_outcomes=(),
+            call_context=None,
         )
         self.assertFalse(roundtripped.is_terminated(retry))
 
@@ -1619,6 +1628,7 @@ class TestCallWithRetries(unittest.TestCase):
             policy=RetryPolicy(max_retries=1),
             log=None,
             previous_outcomes=(),
+            call_context=None,
         )
         retry_b = Retry(
             count=0,
@@ -1629,6 +1639,7 @@ class TestCallWithRetries(unittest.TestCase):
             policy=RetryPolicy(max_retries=999),
             log=MagicMock(spec=Logger),
             previous_outcomes=(MagicMock(spec=AttemptOutcome),),
+            call_context=None,
         )
         retry_c = Retry(
             count=1,
@@ -1639,6 +1650,7 @@ class TestCallWithRetries(unittest.TestCase):
             policy=RetryPolicy(max_retries=1),
             log=None,
             previous_outcomes=(),
+            call_context=None,
         )
 
         retry_repr = repr(retry_a)
@@ -1740,6 +1752,7 @@ class TestCallWithRetries(unittest.TestCase):
             policy=RetryPolicy(max_retries=0),
             log=None,
             previous_outcomes=(),
+            call_context=None,
         )
         outcome = AttemptOutcome(
             retry=retry,
@@ -1787,6 +1800,7 @@ class TestCallWithRetries(unittest.TestCase):
             policy=RetryPolicy(max_retries=0),
             log=None,
             previous_outcomes=(),
+            call_context=None,
         )
         outcome = AttemptOutcome(
             retry=retry,
@@ -1856,6 +1870,7 @@ class TestCallWithRetries(unittest.TestCase):
             policy=RetryPolicy(max_retries=1),
             log=None,
             previous_outcomes=(),
+            call_context=None,
         )
         err = RetryableError("boom")
         rng = random.Random(0)
@@ -2028,6 +2043,25 @@ class TestRetryTemplateCopy(unittest.TestCase):
 
 #############################################################################
 class TestRetryTemplateCall(unittest.TestCase):
+    def test_call_context(self) -> None:
+        """Checks that the operation name survives a retry and overrides apply to just one call."""
+        seen: list[object] = []
+
+        def fn(retry: Retry) -> object:
+            if retry.count == 0:
+                raise RetryableError("transient")
+            return retry.call_context
+
+        template: RetryTemplate[object] = RetryTemplate(
+            policy=RetryPolicy(max_retries=1, max_sleep_secs=0),
+            call_context="replicate",
+            after_attempt=lambda outcome: seen.append(outcome.retry.call_context),
+        )
+        self.assertEqual("snapshot", template.call_with_retries(fn, call_context="snapshot"))
+        self.assertEqual(["snapshot", "snapshot"], seen)
+        self.assertIsNone(template.call_with_retries(fn, call_context=NO_CALL_CONTEXT))
+        self.assertEqual("replicate", template.call_with_retries(fn))
+
     def test_default_fn_raises_not_implemented_error(self) -> None:
         template: RetryTemplate = RetryTemplate()
         with self.assertRaises(NotImplementedError) as ctx:
@@ -2157,6 +2191,7 @@ class TestAttemptOutcomeCopy(unittest.TestCase):
             policy=RetryPolicy(max_retries=1),
             log=original_log,
             previous_outcomes=(),
+            call_context=None,
         )
         original = AttemptOutcome(
             retry=original_retry,
@@ -2178,6 +2213,7 @@ class TestAttemptOutcomeCopy(unittest.TestCase):
             policy=RetryPolicy(max_retries=2),
             log=None,
             previous_outcomes=(),
+            call_context=None,
         )
         copied = original.copy(
             retry=copied_retry,
@@ -2220,6 +2256,7 @@ class TestAttemptOutcomeCopy(unittest.TestCase):
             policy=RetryPolicy(max_retries=0),
             log=None,
             previous_outcomes=(),
+            call_context=None,
         )
         outcome = AttemptOutcome(
             retry=retry,

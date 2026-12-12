@@ -325,6 +325,7 @@ def call_with_retries(
     on_retryable_error: Callable[[AttemptOutcome], None] = noop,  # e.g. count failures (RetryableError) caught by retry loop
     on_exhaustion: Callable[[AttemptOutcome], _T] = on_exhaustion_raise,  # raise error or return fallback value
     log: logging.Logger | None = None,  # set this to ``None`` to disable logging
+    call_context: object = None,  # optional info passed into `Retry` object and thus to all callbacks; e.g. a operation name
 ) -> _T:
     """Runs the function ``fn`` and returns its result; retries on failure as indicated by policy; thread-safe.
 
@@ -343,6 +344,7 @@ def call_with_retries(
     idle_nanos: int = 0
     curr_max_sleep_nanos: int = policy.initial_max_sleep_nanos
     previous_outcomes: tuple[AttemptOutcome, ...] = ()  # for safety pass *immutable* deque to callbacks
+    ctx = call_context
     timing: RetryTiming = policy.timing
     sleep: Callable[[int, Retry], None] = timing.sleep
     monotonic_ns: Callable[[], int] = timing.monotonic_ns
@@ -351,7 +353,7 @@ def call_with_retries(
         before_attempt_nanos: int = monotonic_ns() if retry_count != 0 else call_start_nanos
         prev: tuple[AttemptOutcome, ...] = previous_outcomes
         retry: Retry = Retry(
-            retry_count, call_start_nanos, before_attempt_nanos, before_attempt_nanos, idle_nanos, policy, log, prev
+            retry_count, call_start_nanos, before_attempt_nanos, before_attempt_nanos, idle_nanos, policy, log, prev, ctx
         )
         try:
             if before_attempt is not before_attempt_noop:
@@ -361,8 +363,9 @@ def call_with_retries(
                     sleep(before_attempt_sleep_nanos, retry)  # e.g. wait due to rate limiting or internal backpressure
                 attempt_start_nanos: int = monotonic_ns()
                 idle_nanos += attempt_start_nanos - before_attempt_nanos
+                pol = policy
                 retry = Retry(
-                    retry_count, call_start_nanos, before_attempt_nanos, attempt_start_nanos, idle_nanos, policy, log, prev
+                    retry_count, call_start_nanos, before_attempt_nanos, attempt_start_nanos, idle_nanos, pol, log, prev, ctx
                 )
             timing.on_before_attempt(retry)
             result: _T = fn(retry)  # Call the target function and supply retry attempt number and other metadata
@@ -422,6 +425,7 @@ async def call_with_retries_async(
     on_retryable_error: Callable[[AttemptOutcome], Awaitable[None] | None] = noop,  # e.g. count RetryableError failures
     on_exhaustion: Callable[[AttemptOutcome], _T | Awaitable[_T]] = on_exhaustion_raise,  # raise error or return fallback
     log: logging.Logger | None = None,  # set this to ``None`` to disable logging
+    call_context: object = None,  # optional info passed into `Retry` object and thus to all callbacks; e.g. a operation name
 ) -> _T:
     """Async version of call_with_retries() with the same semantics except it awaits ``fn``, awaitable ``before_attempt`` /
     ``after_attempt`` / ``on_retryable_error`` / ``on_exhaustion`` / ``giveup`` results and non-blocking sleep. Note that
@@ -432,6 +436,7 @@ async def call_with_retries_async(
     idle_nanos: int = 0
     curr_max_sleep_nanos: int = policy.initial_max_sleep_nanos
     previous_outcomes: tuple[AttemptOutcome, ...] = ()  # for safety pass *immutable* deque to callbacks
+    ctx = call_context
     timing: RetryTiming = policy.timing
     sleep: Callable[[int, Retry], Awaitable[None]] = timing.sleep_async
     monotonic_ns: Callable[[], int] = timing.monotonic_ns
@@ -440,7 +445,7 @@ async def call_with_retries_async(
         before_attempt_nanos: int = monotonic_ns() if retry_count != 0 else call_start_nanos
         prev: tuple[AttemptOutcome, ...] = previous_outcomes
         retry: Retry = Retry(
-            retry_count, call_start_nanos, before_attempt_nanos, before_attempt_nanos, idle_nanos, policy, log, prev
+            retry_count, call_start_nanos, before_attempt_nanos, before_attempt_nanos, idle_nanos, policy, log, prev, ctx
         )
         try:
             if before_attempt is not before_attempt_noop:
@@ -450,8 +455,9 @@ async def call_with_retries_async(
                     await sleep(before_attempt_sleep_nanos, retry)  # e.g. wait due to rate limiting or internal backpressure
                 attempt_start_nanos: int = monotonic_ns()
                 idle_nanos += attempt_start_nanos - before_attempt_nanos
+                pol = policy
                 retry = Retry(
-                    retry_count, call_start_nanos, before_attempt_nanos, attempt_start_nanos, idle_nanos, policy, log, prev
+                    retry_count, call_start_nanos, before_attempt_nanos, attempt_start_nanos, idle_nanos, pol, log, prev, ctx
                 )
             timing.on_before_attempt(retry)
             result: _T = await fn(retry)  # Call the target function and supply retry attempt number and other metadata
@@ -681,6 +687,9 @@ class Retry(NamedTuple):
 
     previous_outcomes: Sequence[AttemptOutcome]
     """History/state of the N=max_previous_outcomes most recent outcomes for the current call_with_retries() invocation."""
+
+    call_context: object
+    """Context that was passed into call_with_retries(); passed by reference."""
 
     def copy(self, **override_kwargs: Any) -> Retry:
         """Creates a new object copying an existing one with the specified fields overridden for customization."""
@@ -1072,6 +1081,9 @@ NO_LOGGER: Final[logging.Logger] = logging.Logger("NULL")  # noqa: LOG001 do not
 NO_LOGGER.addHandler(logging.NullHandler())  # prevents lastResort fallback
 NO_LOGGER.disabled = True
 NO_LOGGER.propagate = False
+
+NO_CALL_CONTEXT: Final[object] = object()
+
 _R = TypeVar("_R")
 
 
@@ -1089,6 +1101,7 @@ class RetryTemplate(Generic[_T]):
     on_retryable_error: Callable[[AttemptOutcome], None] = noop  # e.g. count failures (RetryableError) caught by retry loop
     on_exhaustion: Callable[[AttemptOutcome], _T] = on_exhaustion_raise  # raise error or return fallback value
     log: logging.Logger | None = None  # set this to ``None`` to disable logging
+    call_context: object = dataclasses.field(default=None, repr=False, compare=False)  # passed to all callbacks via `Retry`
 
     def copy(self, **override_kwargs: Any) -> RetryTemplate[_T]:
         """Creates a new object copying an existing one with the specified fields overridden for customization; thread-safe.
@@ -1112,6 +1125,7 @@ class RetryTemplate(Generic[_T]):
             on_retryable_error=self.on_retryable_error,
             on_exhaustion=self.on_exhaustion,
             log=self.log,
+            call_context=self.call_context,
         )
 
     def call_with_retries(
@@ -1126,11 +1140,13 @@ class RetryTemplate(Generic[_T]):
         on_retryable_error: Callable[[AttemptOutcome], None] | None = None,
         on_exhaustion: Callable[[AttemptOutcome], _R] | None = None,
         log: logging.Logger | None = None,  # pass NO_LOGGER to override template logger and disable logging for this call
+        call_context: object = None,  # pass NO_CALL_CONTEXT to override template context and disable context for this call
     ) -> _R:
         """Invokes ``fn`` via the call_with_retries() retry loop using the stored or overridden params; thread-safe.
 
         Example Usage: result: str = retry_template.call_with_retries(fn=...)
         """
+        ctx = call_context
         return call_with_retries(
             fn=fn,
             policy=self.policy if policy is None else policy,
@@ -1143,6 +1159,7 @@ class RetryTemplate(Generic[_T]):
                 cast(Callable[[AttemptOutcome], _R], self.on_exhaustion) if on_exhaustion is None else on_exhaustion
             ),
             log=None if log is NO_LOGGER else self.log if log is None else log,
+            call_context=None if ctx is NO_CALL_CONTEXT else self.call_context if ctx is None else ctx,
         )
 
     def wraps(self, fn: Callable[..., _R]) -> Callable[..., _R]:
@@ -1180,6 +1197,7 @@ class AsyncRetryTemplate(Generic[_T]):
     on_retryable_error: Callable[[AttemptOutcome], Awaitable[None] | None] = noop  # e.g. count RetryableError failures
     on_exhaustion: Callable[[AttemptOutcome], _T | Awaitable[_T]] = on_exhaustion_raise  # raise or return fallback value
     log: logging.Logger | None = None  # set this to ``None`` to disable logging
+    call_context: object = dataclasses.field(default=None, repr=False, compare=False)  # passed to all callbacks via `Retry`
 
     def copy(self, **override_kwargs: Any) -> AsyncRetryTemplate[_T]:
         """Creates a new object copying an existing one with the specified fields overridden for customization; thread-safe.
@@ -1203,6 +1221,7 @@ class AsyncRetryTemplate(Generic[_T]):
             on_retryable_error=self.on_retryable_error,
             on_exhaustion=self.on_exhaustion,
             log=self.log,
+            call_context=self.call_context,
         )
 
     async def call_with_retries(
@@ -1217,11 +1236,13 @@ class AsyncRetryTemplate(Generic[_T]):
         on_retryable_error: Callable[[AttemptOutcome], Awaitable[None] | None] | None = None,
         on_exhaustion: Callable[[AttemptOutcome], _R | Awaitable[_R]] | None = None,
         log: logging.Logger | None = None,  # pass NO_LOGGER to override template logger and disable logging for this call
+        call_context: object = None,  # pass NO_CALL_CONTEXT to override template context and disable context for this call
     ) -> _R:
         """Invokes ``fn`` via the call_with_retries_async() retry loop using the stored or overridden params; thread-safe.
 
         Example Usage: result: str = await retry_template.call_with_retries(fn=...)
         """
+        ctx = call_context
         return await call_with_retries_async(
             fn=fn,
             policy=self.policy if policy is None else policy,
@@ -1236,6 +1257,7 @@ class AsyncRetryTemplate(Generic[_T]):
                 else on_exhaustion
             ),
             log=None if log is NO_LOGGER else self.log if log is None else log,
+            call_context=None if ctx is NO_CALL_CONTEXT else self.call_context if ctx is None else ctx,
         )
 
     def wraps(self, fn: Callable[..., Awaitable[_R]]) -> Callable[..., Coroutine[Any, Any, _R]]:

@@ -2498,6 +2498,7 @@ class TestSnapshotCache(AbstractTestCase):
                                 policy=RetryPolicy(),
                                 log=None,
                                 previous_outcomes=(),
+                                call_context=None,
                             ),
                         )
                     except Exception:
