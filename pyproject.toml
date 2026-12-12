@@ -1,9 +1,9 @@
 [build-system]
-requires = ["uv_build==0.13.10"]
+requires = ["uv_build==0.13.13"]
 build-backend = "uv_build"
 
 [tool.bzfs]
-uv-install-script-sha256 = "51781aafe6950cc659f79873e1bdca55fbb9da6e0ef650bf98093a0f0aaaf453"  # for uv_build above
+uv-install-script-sha256 = "6a1d7a83617dc91eaf8a991bc49a9995582d729805fb49eccc4706e9066c0f4d"  # for uv_build above
 
 [project]
 name = "bzfs"
