@@ -44,8 +44,6 @@ from bzfs_tests.itest.ibase import (
     SSH_DEFAULT_PORT,
     SSH_PROGRAM,
     IntegrationTestCase,
-    is_pv_at_least_1_9_0,
-    is_pv_at_most_1_10_5,
 )
 from bzfs_tests.itest.test_local import (
     LocalTestCase,
@@ -271,9 +269,6 @@ class FullRemoteTestCase(MinimalRemoteTestCase):
 
     def test_set_large_property_batches(self) -> None:
         LocalTestCase(param=self.param).test_set_large_property_batches()
-
-    def _is_bad_pv_version(self) -> bool:
-        return is_pv_at_least_1_9_0() and is_pv_at_most_1_10_5()
 
     def test_inject_src_pipe_fail(self) -> None:
         if self._is_bad_pv_version():

@@ -551,6 +551,9 @@ class IntegrationTestCase(ParametrizedTestCase):
     def is_slow_machine(self) -> bool:
         return getenv_bool("test_is_slow_machine", default=is_qemu_software_emulation())
 
+    def _is_bad_pv_version(self) -> bool:
+        return is_pv_at_least_1_9_0() and is_pv_at_most_1_10_5()
+
     @staticmethod
     def properties_with_special_characters() -> dict[str, str]:
         return {

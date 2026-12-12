@@ -823,8 +823,9 @@ class LocalTestCase(IntegrationTestCase):
         # Neither --force nor --force-overwrite-snapshotless-dataset is set. bzfs omits -F, so `zfs recv` rejects
         # this fresh full send for the pre-existing parent dataset, thus expect bzfs to exit with status 1. The parent
         # dataset must still have no snapshots, and the child dataset's snapshot must retain its original GUID.
+        pv_args = ["--pv-program=-"] if self._is_bad_pv_version() else []
         self.run_bzfs(
-            ibase.SRC_ROOT_DATASET, ibase.DST_ROOT_DATASET, overwrite_snapshotless_dataset=False, expected_status=1
+            ibase.SRC_ROOT_DATASET, ibase.DST_ROOT_DATASET, *pv_args, overwrite_snapshotless_dataset=False, expected_status=1
         )
         self.assert_snapshot_names(ibase.DST_ROOT_DATASET, [])
         self.assertEqual(child_guid, snapshot_property(child_snap, "guid"))
