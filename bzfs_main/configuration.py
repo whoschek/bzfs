@@ -103,6 +103,7 @@ from bzfs_main.util.utils import (
     get_timezone,
     getenv_bool,
     getenv_int,
+    has_prefix,
     is_included,
     ninfix,
     nprefix,
@@ -1060,7 +1061,7 @@ class MonitorSnapshotsConfig:
 
 #############################################################################
 def _validate_posix_opts(
-    opts: set[str],
+    forbidden_opts: set[str],
     args: Iterable[str],
     *,
     short_opts_with_args: str = "",
@@ -1075,17 +1076,21 @@ def _validate_posix_opts(
     allow_abbreviations rejects nonempty prefixes of forbidden long options, including ambiguous ones, without needing
     complete program-specific option catalogs.
     """
+    sorted_forbidden_opts: list[str] | None = None
     for arg in args:
         if arg.startswith("--"):
             opt = arg.split("=", 1)[0]
-            if opt in opts:
+            if opt in forbidden_opts:
                 yield opt
-            elif allow_abbreviations and len(opt) > 2 and any(forbidden.startswith(opt) for forbidden in opts):
-                yield opt
+            elif allow_abbreviations and len(opt) > 2:
+                if sorted_forbidden_opts is None:
+                    sorted_forbidden_opts = sorted(forbidden_opts)
+                if has_prefix(sorted_forbidden_opts, opt):
+                    yield opt
         elif arg.startswith("-"):
             for i, char in enumerate(arg[1:]):
                 opt = f"-{char}"
-                if opt in opts:
+                if opt in forbidden_opts:
                     yield opt
                     break
                 if char in short_opts_with_args and (arg[i + 2 : i + 3] == "=" or not short_opts_require_equals):
