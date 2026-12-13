@@ -824,11 +824,7 @@ class LocalTestCase(IntegrationTestCase):
         # this fresh full send for the pre-existing parent dataset, thus expect bzfs to exit with status 1. The parent
         # dataset must still have no snapshots, and the child dataset's snapshot must retain its original GUID.
         self.run_bzfs(
-            ibase.SRC_ROOT_DATASET,
-            ibase.DST_ROOT_DATASET,
-            "--pv-program=-",  # workaround for https://codeberg.org/ivarch/pv/issues/189
-            overwrite_snapshotless_dataset=False,
-            expected_status=1,
+            ibase.SRC_ROOT_DATASET, ibase.DST_ROOT_DATASET, overwrite_snapshotless_dataset=False, expected_status=1
         )
         self.assert_snapshot_names(ibase.DST_ROOT_DATASET, [])
         self.assertEqual(child_guid, snapshot_property(child_snap, "guid"))
@@ -876,7 +872,8 @@ class LocalTestCase(IntegrationTestCase):
                     self.assertTrue(job.params.is_program_available("sudo", loc))
                     self.assertTrue(job.params.is_program_available("zstd", loc))
                     self.assertTrue(job.params.is_program_available("mbuffer", loc))
-                    self.assertTrue(job.params.is_program_available("pv", loc))
+                    if loc != "local":
+                        self.assertTrue(job.params.is_program_available("pv", loc))
                     self.assertTrue(job.params.is_program_available("ps", loc))
 
     def test_basic_replication_flat_simple_with_progress_reporter(self) -> None:

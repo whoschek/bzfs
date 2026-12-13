@@ -17,6 +17,7 @@
 from __future__ import (
     annotations,
 )
+import os
 import re
 import subprocess
 import sys
@@ -101,6 +102,14 @@ def detect_available_programs(job: Job) -> None:
         xprint(log=log, value=stderr_to_str(proc.stderr), file=sys.stderr, end="")
         if proc.returncode != 0:
             _disable_program(p, "sh", ["local"])
+        if p.pv_program != DISABLE_PRG and "pv" in available_programs["local"] and not p.skip_replication:
+            pv_vers: str = _pv_version(job, p.pv_program)
+            if is_version_at_least(pv_vers, "1.9.0") and is_version_at_most(pv_vers, "1.10.5"):
+                _disable_program(p, "pv", ["local"])
+                log.warning(
+                    f"Auto-disabling pv {pv_vers} as a workaround for https://codeberg.org/ivarch/pv/issues/189 "
+                    "Consider updating to pv > 1.10.5 to fix it.",
+                )
 
     todo: list[Remote] = []
     for r in [p.dst, p.src]:
@@ -369,6 +378,22 @@ def are_bookmarks_enabled(p: Params, remote: Remote) -> bool:
 def is_caching_snapshots(p: Params, remote: Remote) -> bool:
     """Returns True if snapshot caching is supported and enabled on ``remote``."""
     return p.is_caching_snapshots and p.is_program_available(ZFS_VERSION_IS_AT_LEAST_2_2_0, remote.location)
+
+
+def _pv_version(job: Job, pv_program: str) -> str:
+    """Extracts and returns the numeric version from local `pv --version` output."""
+    env = dict(os.environ, LC_ALL="C")
+    try:
+        stdout: str = job.subprocesses.subprocess_run(
+            [pv_program, "--version"], stdin=DEVNULL, stdout=PIPE, text=True, check=True, env=env
+        ).stdout
+    except (subprocess.CalledProcessError, UnicodeDecodeError) as e:
+        raise AssertionError("broken pv installation") from e
+
+    match: re.Match[str] | None = re.match(r"pv[ _-](\d+\.\d+\.\d+)", stdout)  # e.g. "pv 1.8.5"
+    if not match:
+        raise AssertionError(f"Invalid pv version string: {stdout[:100]}")
+    return match.group(1)
 
 
 def is_version_at_least(version_str: str, min_version_str: str) -> bool:

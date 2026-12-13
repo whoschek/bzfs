@@ -64,7 +64,6 @@ from bzfs_main import (
 )
 from bzfs_main.detect import (
     is_version_at_least,
-    is_version_at_most,
 )
 from bzfs_main.replication import (
     INJECT_DST_PIPE_FAIL_KBYTES,
@@ -814,30 +813,6 @@ def is_zfs_at_least_2_1_0() -> bool:
     if ver is None:
         return False
     return is_version_at_least(ver, "2.1.0")
-
-
-def is_pv_at_least_1_9_0() -> bool:
-    ver = pv_version()
-    return is_version_at_least(ver, "1.9.0")
-
-
-def is_pv_at_most_1_10_5() -> bool:
-    ver = pv_version()
-    return is_version_at_most(ver, "1.10.5")
-
-
-def pv_version() -> str:
-    """Example pv 1.8.5 -> 1.8.5."""
-    lines = subprocess.run(["pv", "--version"], stdin=DEVNULL, capture_output=True, text=True, check=True).stdout
-    assert lines
-    assert lines.startswith("pv")
-    line = lines.splitlines()[0]
-    version = line.split(" ")[1].strip()
-    match = re.fullmatch(r"(\d+\.\d+\.\d+).*", version)
-    if match:
-        return match.group(1)
-    else:
-        raise ValueError("Unparsable pv version string: " + version)
 
 
 def os_username() -> str:

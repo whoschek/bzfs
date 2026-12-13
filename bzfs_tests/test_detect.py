@@ -451,6 +451,19 @@ class TestDisableAndHelpers(AbstractTestCase):
             with self.assertRaises(SystemExit, msg=shell):
                 _validate_default_shell(shell, remote.location, remote.ssh_user_host)
 
+    def test_pv_version_errors(self) -> None:
+        """Check malformed `pv --version` output and command failure without requiring pv to be installed."""
+        job = MagicMock()
+        job.subprocesses.subprocess_run.return_value.stdout = "pv unknown"
+        with self.assertRaisesRegex(AssertionError, "Invalid pv version string: pv unknown"):
+            bzfs_main.detect._pv_version(job, "pv")
+
+        error = subprocess.CalledProcessError(1, ["pv", "--version"])
+        job.subprocesses.subprocess_run.side_effect = error
+        with self.assertRaises(AssertionError) as ctx:
+            bzfs_main.detect._pv_version(job, "pv")
+        self.assertIs(error, ctx.exception.__cause__)
+
 
 #############################################################################
 class TestDetectAvailablePrograms(AbstractTestCase):
