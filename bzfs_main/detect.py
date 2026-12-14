@@ -385,7 +385,7 @@ def _pv_version(job: Job, pv_program: str) -> str:
     env = dict(os.environ, LC_ALL="C")
     try:
         stdout: str = job.subprocesses.subprocess_run(
-            [pv_program, "--version"], stdin=DEVNULL, stdout=PIPE, text=True, check=True, env=env
+            [pv_program, "--version"], stdin=DEVNULL, stdout=PIPE, text=True, check=True, env=env, log=job.params.log
         ).stdout
     except (subprocess.CalledProcessError, UnicodeDecodeError) as e:
         raise AssertionError("broken pv installation") from e
