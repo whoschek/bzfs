@@ -1022,6 +1022,30 @@ class TestArgumentParser(AbstractTestCase):
             parser.parse_args(["src_dataset", "src_dataset", "--zfs-program="])
         self.assertEqual(DIE_STATUS, e.exception.code)
 
+    def test_zfs_property_sources(self) -> None:
+        """Check that each property source is validated before replication starts."""
+        parser = bzfs.argument_parser()
+        sources = "local,default,inherited,temporary,received,none"
+        invalid = [
+            "",
+            "LOCAL",
+            ",local",
+            "local,",
+            " local",
+            "local,,received",
+            "local,-received",
+            "local, received",
+            "local,local",
+            "received,local,received",
+        ]
+        for option in ("--zfs-recv-o-sources", "--zfs-recv-x-sources", "--zfs-set-sources"):
+            parser.parse_args(["src", "dst", f"{option}={sources}"])
+            for value in invalid:
+                with self.subTest(option=option, value=value):
+                    with self.assertRaises(SystemExit) as error, suppress_output():
+                        parser.parse_args(["src", "dst", f"{option}={value}"])
+                    self.assertEqual(DIE_STATUS, error.exception.code)
+
     def test_force_delete_dst_tmp_bookmarks_requires_skip_replication(self) -> None:
         """Requires cleanup to be isolated from replication within the same invocation."""
         args = self.argparser_parse_args(["src", "dst", "--force-delete-dst-tmp-bookmarks"])

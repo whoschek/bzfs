@@ -1347,7 +1347,7 @@ $ {PROG_NAME} tank1/foo/bar tank2/boo/bar --dryrun --recursive --force --delete-
              "other than `none`.\n\n"
              "*Note:* `--pv*` progress reporting options have no effect in r2r modes; progress reporting is disabled.\n\n")
     parser.add_argument(
-        "--bwlimit", default=None, action=NonEmptyStringAction, metavar="STRING",
+        "--bwlimit", default=None, action=NonEmptyStringAction, reject_leading_hyphen=True, metavar="STRING",
         help="Sets `pv` and `mbuffer` bandwidth rate limit for zfs send/receive data transfer (optional). "
              "Example: `100m` to cap throughput at 100 MB/sec. Default is unlimited. Also see "
              "https://manpages.ubuntu.com/manpages/latest/man1/pv.1.html\n\n")
@@ -1504,6 +1504,18 @@ $ {PROG_NAME} tank1/foo/bar tank2/boo/bar --dryrun --recursive --force --delete-
                 "--" + f.name, type=int, min=min_, max=max_, default=f.default, action=CheckRange, metavar="INT",
                 help=f"{f.metadata.get('help')} ({min_} ≤ x ≤ {max_}, default: %(default)s).\n\n" if f.metadata.get("help") else argparse.SUPPRESS)
 
+    zfs_source_choices = ("local", "default", "inherited", "temporary", "received", "none")
+
+    def _validate_zfs_property_sources(value: str) -> str:
+        seen: set[str] = set()
+        for source in value.split(","):
+            if source not in zfs_source_choices:
+                raise argparse.ArgumentTypeError(f"invalid source {source!r} (choose from {', '.join(zfs_source_choices)})")
+            if source in seen:
+                raise argparse.ArgumentTypeError(f"duplicate source {source!r}")
+            seen.add(source)
+        return value
+
     for option_name, flag in ZFS_RECV_GROUPS.items():
         grup: str = option_name.replace("_", "-")  # one of zfs_recv_o, zfs_recv_x
         flag = "'" + flag + "'"  # one of -o or -x
@@ -1528,11 +1540,11 @@ $ {PROG_NAME} tank1/foo/bar tank2/boo/bar --dryrun --recursive --force --delete-
                    "Default is '%(default)s'. "
                    "A 'full' send is sometimes also known as an 'initial' send.\n\n"))
         argument_group.add_argument(
-            f"--{grup}-sources", action=NonEmptyStringAction, default="local", metavar="STRING",
+            f"--{grup}-sources", type=_validate_zfs_property_sources, default="local", metavar="STRING",
             help=h("The ZFS sources to provide to the 'zfs get -s' CLI in order to fetch the ZFS dataset properties "
                    f"that will be fed into the --{grup}-include/exclude-regex filter (see below). The sources are in "
                    "the form of a comma-separated list (no spaces) containing one or more of the following choices: "
-                   "'local', 'default', 'inherited', 'temporary', 'received', 'none', with the default being '%(default)s'. "
+                   f"{', '.join(map(repr, zfs_source_choices))}, with the default being '%(default)s'. "
                    f"Uses 'zfs get -p -s ${grup}-sources all $SRC_DATASET' to fetch the "
                    "properties to copy - https://openzfs.github.io/openzfs-docs/man/master/8/zfs-get.8.html. P.S: Note "
                    "that the existing 'zfs send --props' option does not filter and that --props only reads properties "

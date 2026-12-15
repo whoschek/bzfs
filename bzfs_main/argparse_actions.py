@@ -34,6 +34,7 @@ from datetime import (
 )
 from typing import (
     Any,
+    Final,
     Union,
     cast,
     final,
@@ -232,15 +233,21 @@ def validate_no_argument_file(
 #############################################################################
 @final
 class NonEmptyStringAction(argparse.Action):
-    """Argparse action rejecting empty string values."""
+    """Argparse action rejecting empty string values and optionally also values that start with a hyphen."""
+
+    def __init__(self, *args: Any, reject_leading_hyphen: bool = False, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self.reject_leading_hyphen: Final[bool] = reject_leading_hyphen
 
     def __call__(
         self, parser: argparse.ArgumentParser, namespace: argparse.Namespace, values: Any, option_string: str | None = None
     ) -> None:
-        """Strip whitespace and reject empty values."""
+        """Strip whitespace and reject invalid values."""
         values = values.strip()
         if values == "":
             parser.error(f"{option_string}: Empty string is not valid")
+        if self.reject_leading_hyphen and values.startswith("-"):
+            parser.error(f"{option_string}: Value must not start with a hyphen: {values!r}")
         setattr(namespace, self.dest, values)
 
 
@@ -300,7 +307,7 @@ class SSHConfigFileNameAction(argparse.Action):
         values = values.strip()
         if values == "":
             parser.error(f"{option_string}: Empty string is not valid")
-        if any(char in SHELL_CHARS or char.isspace() for char in values):
+        if values.startswith("-") or any(char in SHELL_CHARS or char.isspace() for char in values):
             parser.error(f"{option_string}: Invalid file name '{values}': must not contain whitespace or special chars.")
         setattr(namespace, self.dest, values)
 

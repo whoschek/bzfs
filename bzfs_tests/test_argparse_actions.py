@@ -263,6 +263,13 @@ class TestNonEmptyStringAction(AbstractTestCase):
         with self.assertRaises(SystemExit), suppress_output():
             self.parser.parse_args(["--name", " "])
 
+    def test_leading_hyphen(self) -> None:
+        """Only options that opt in reject a leading hyphen."""
+        args = self.argparser_parse_args(["src", "dst", "--exclude-dataset-property=-x:foo"])
+        self.assertEqual("-x:foo", self.make_params(args).exclude_dataset_property)
+        with self.assertRaises(SystemExit), suppress_output():
+            self.argparser_parse_args(["src", "dst", "--bwlimit= -1"])
+
 
 ###############################################################################
 class SSHConfigFileNameAction(AbstractTestCase):
@@ -287,6 +294,8 @@ class SSHConfigFileNameAction(AbstractTestCase):
     def test_ssh_config_filename_action_invalid_chars(self) -> None:
         with self.assertRaises(SystemExit), suppress_output():
             self.parser.parse_args(["foo bar"])
+        with self.assertRaises(SystemExit), suppress_output():
+            self.parser.parse_args([" -config"])
 
 
 ###############################################################################

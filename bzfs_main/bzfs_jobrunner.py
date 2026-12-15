@@ -275,7 +275,8 @@ This is harmless because that extra process exits immediately with a message lik
 
     # options:
     parser.add_argument(
-        "--localhost", default=None, action=bzfs_main.argparse_actions.NonEmptyStringAction, metavar="STRING",
+        "--localhost", default=None, action=bzfs_main.argparse_actions.NonEmptyStringAction, reject_leading_hyphen=True,
+        metavar="STRING",
         help="Hostname of localhost. Default is the hostname without the domain name, querying the Operating System.\n\n")
     parser.add_argument(
         "--src-hosts", default=None, metavar="LIST_STRING",
