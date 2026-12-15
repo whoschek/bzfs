@@ -47,6 +47,9 @@ from bzfs_main import (
     bzfs,
     progress_reporter,
 )
+from bzfs_main.argparse_cli import (
+    PV_PROGRAM_OPTS_DEFAULT,
+)
 from bzfs_main.configuration import (
     LogParams,
 )
@@ -80,7 +83,8 @@ def suite() -> unittest.TestSuite:
 #############################################################################
 class TestHelperFunctions(unittest.TestCase):
     def setUp(self) -> None:
-        self.default_opts = bzfs.argument_parser().get_default("pv_program_opts")
+        self.default_opts: tuple[str, ...] = PV_PROGRAM_OPTS_DEFAULT
+        self.default_opts_str = " ".join(self.default_opts)
 
     def test_pv_size_to_bytes(self) -> None:
         def pv_size_to_bytes(line: str) -> int:
@@ -114,12 +118,12 @@ class TestHelperFunctions(unittest.TestCase):
             pv_size_to_bytes("4.12 KiB/s")
 
     def test_count_num_bytes_transferred_by_pv(self) -> None:
-        self.assertTrue(isinstance(self.default_opts, str) and self.default_opts)
+        self.assertTrue(isinstance(self.default_opts_str, str) and self.default_opts_str)
         pv_fd, pv_file = tempfile.mkstemp(prefix="test_bzfs.test_count_num_byte", suffix=".pv")
         os.close(pv_fd)
         cmd = (
             "dd if=/dev/zero bs=1k count=16 |"
-            f" LC_ALL=C pv {self.default_opts} --size 16K --name=275GiB --force 2> {pv_file} >/dev/null"
+            f" LC_ALL=C pv {self.default_opts_str} --size 16K --name=275GiB --force 2> {pv_file} >/dev/null"
         )
         try:
             subprocess.run(cmd, shell=True, stdin=subprocess.DEVNULL, check=True)
@@ -153,6 +157,12 @@ class TestHelperFunctions(unittest.TestCase):
                     os.remove(pv1)
                     os.remove(pv2)
                     shutil.rmtree(pv3)
+
+    def test_pv_interval_with_decimal_comma(self) -> None:
+        """Check that the reporter honors a decimal-comma override just as pv does."""
+        opts = (*self.default_opts, "--interval=0,5")
+        reporter = ProgressReporter(MagicMock(spec=Logger), opts, use_select=False, progress_update_intervals=None)
+        self.assertEqual((0.5, 30), reporter._get_update_intervals())
 
     def test_progress_reporter_parse_pv_line(self) -> None:
         reporter = ProgressReporter(

@@ -31,7 +31,6 @@ import threading
 import time
 from collections.abc import (
     Iterable,
-    Iterator,
     Mapping,
     Sequence,
 )
@@ -60,6 +59,7 @@ from bzfs_main.argparse_actions import (
 )
 from bzfs_main.argparse_cli import (
     LOG_DIR_DEFAULT,
+    PV_PROGRAM_OPTS_DEFAULT,
     ZFS_RECV_GROUPS,
     ZFS_RECV_O,
     ZFS_RECV_O_INCLUDE_REGEX_DEFAULT,
@@ -103,7 +103,6 @@ from bzfs_main.util.utils import (
     get_timezone,
     getenv_bool,
     getenv_int,
-    has_prefix,
     is_included,
     ninfix,
     nprefix,
@@ -329,67 +328,28 @@ class Params:
         self.create_src_snapshots_config: Final[CreateSrcSnapshotConfig] = CreateSrcSnapshotConfig(args, self)
         self.monitor_snapshots_config: Final[MonitorSnapshotsConfig] = MonitorSnapshotsConfig(args, self)
         self.is_caching_snapshots: Final[bool] = args.cache_snapshots
+        self.getconf_program: Final[str] = self._program_name("getconf")  # print number of CPUs on POSIX
+        self.bwlimit: Final[str] = self.validate_arg_str(args.bwlimit) if args.bwlimit else ""
 
         self.compression_program: Final[str] = self._program_name(args.compression_program)
-        self.compression_program_opts: Final[tuple[str, ...]] = tuple(self.split_args(args.compression_program_opts))
-        for opt in self.compression_program_opts:
-            if opt in ("-", "--") or not opt.startswith("-"):
-                die(
-                    "--compression-program-opts: Each whitespace-separated token must start with '-' "
-                    f"and must not be '-' or '--': {opt!r}. "
-                    "Attach option values using your compressor's syntax, e.g. --threads=4 or -T4 for zstd, "
-                    "instead of '--threads 4'."
-                )
-        compression_short_opts_with_args = {"zstd": "D", "lz4": "D", "pzstd": "p", "pigz": "bpSIJAC", "gzip": "bS"}
-        bad_compression_opts = {"-o", "--output-file"}
-        if self.compression_program in {"zstd", "lz4", "pzstd"}:
-            bad_compression_opts.add("--rm")
-        if self.compression_program == "zstd":
-            bad_compression_opts.update({"--trace", "--filelist"})  # union
-            # zstd matches --trace and --filelist by prefix. In 1.4.9-1.5.2, --trace-file-stat also selects trace-file output
-            bad_compression_opts.update(  # union
-                opt.split("=", 1)[0] for opt in self.compression_program_opts if opt.startswith(("--trace", "--filelist"))
-            )
-        for opt in _validate_posix_opts(
-            bad_compression_opts,
-            self.compression_program_opts,
-            short_opts_with_args=compression_short_opts_with_args.get(self.compression_program, ""),
-            short_opts_require_equals=self.compression_program == "zstd",
-            allow_abbreviations=self.compression_program == "gzip",
-        ):
-            die(f"--compression-program-opts: {opt} is disallowed for security reasons.")
+        compression_program_opts: tuple[str, ...] = tuple(self.split_args(args.compression_program_opts))
+        if args.compression_program != DISABLE_PRG:
+            _validate_helper_program_opts(args.compression_program, compression_program_opts)
+        self.compression_program_opts: Final[tuple[str, ...]] = compression_program_opts
 
-        self.getconf_program: Final[str] = self._program_name("getconf")  # print number of CPUs on POSIX
         self.mbuffer_program: Final[str] = self._program_name(args.mbuffer_program)
         self.mbuffer_program_opts: Final[tuple[str, ...]] = tuple(self.split_args(args.mbuffer_program_opts))
-        for opt in _validate_posix_opts(
-            {"-a", "-A", "-i", "-I", "-l", "-L", "-o", "-O", "-t", "-T"},
-            self.mbuffer_program_opts,
-            short_opts_with_args="sbmDPrRpnuvWM",
-        ):
-            die(f"--mbuffer-program-opts: {opt} is disallowed for security reasons.")
-        self.bwlimit: Final[str] = self.validate_arg_str(args.bwlimit) if args.bwlimit else ""
-        self.ps_program: Final[str] = self._program_name(args.ps_program)
+        _validate_helper_program_opts("mbuffer", self.mbuffer_program_opts)
+
         self.pv_program: Final[str] = self._program_name(args.pv_program)
         pv_program_opts: list[str] = self.split_args(args.pv_program_opts)
-        for opt in pv_program_opts:
-            if opt in ("-", "--") or not opt.startswith("-"):
-                die(
-                    "--pv-program-opts: Each whitespace-separated token must start with '-' "
-                    f"and must not be '-' or '--': {opt!r}. "
-                    "Attach option values, e.g. --interval=1 or -B2M, instead of '--interval 1' or '-B 2M'."
-                )
-        bad_pv_opts = {"-o", "--output", "-f", "--log-file", "-S", "--stop-at-size", "-Y", "--sync", "-X", "--discard",
-                       "-U", "--store-and-forward", "-d", "--watchfd", "-R", "--remote", "-P", "--pidfile",
-                       "-M", "--monitor", "-N", "--name", "-c", "--cursor", "-Q", "--query", "-!", "--debug"}  # fmt: skip
-        for opt in _validate_posix_opts(
-            bad_pv_opts, pv_program_opts, short_opts_with_args="ADsiwHuFxLBZJQm", allow_abbreviations=True
-        ):
-            die(f"--pv-program-opts: {opt} is disallowed for security reasons.")
+        _validate_helper_program_opts("pv", pv_program_opts)
+        pv_program_opts = list(PV_PROGRAM_OPTS_DEFAULT) + pv_program_opts  # later tuning options override the defaults
         if self.bwlimit:
             pv_program_opts.append(f"--rate-limit={self.bwlimit}")
         self.pv_program_opts: Final[tuple[str, ...]] = tuple(pv_program_opts)
 
+        self.ps_program: Final[str] = self._program_name(args.ps_program)
         self.shell_program_local: Final[str] = "sh"
         self.shell_program: Final[str] = self._program_name(args.shell_program)
         self.ssh_program: str = self._program_name(args.ssh_program)
@@ -1063,43 +1023,6 @@ class MonitorSnapshotsConfig:
 
 
 #############################################################################
-def _validate_posix_opts(
-    forbidden_opts: set[str],
-    args: Iterable[str],
-    *,
-    short_opts_with_args: str = "",
-    short_opts_require_equals: bool = False,
-    allow_abbreviations: bool = False,
-) -> Iterator[str]:
-    """Yields the first forbidden CLI option in each argument, including combined short options and attached values.
-
-    short_opts_with_args identifies options that consume the remainder as a value; short_opts_require_equals limits this to
-    values introduced by '='. This models parser differences without mistaking values for options.
-
-    allow_abbreviations rejects nonempty prefixes of forbidden long options, including ambiguous ones, without needing
-    complete program-specific option catalogs.
-    """
-    sorted_forbidden_opts: list[str] | None = None
-    for arg in args:
-        if arg.startswith("--"):
-            opt = arg.split("=", 1)[0]
-            if opt in forbidden_opts:
-                yield opt
-            elif allow_abbreviations and len(opt) > 2:
-                if sorted_forbidden_opts is None:
-                    sorted_forbidden_opts = sorted(forbidden_opts)
-                if has_prefix(sorted_forbidden_opts, opt):
-                    yield opt
-        elif arg.startswith("-"):
-            for i, char in enumerate(arg[1:]):
-                opt = f"-{char}"
-                if opt in forbidden_opts:
-                    yield opt
-                    break
-                if char in short_opts_with_args and (arg[i + 2 : i + 3] == "=" or not short_opts_require_equals):
-                    break  # consume the rest of the arg as a value
-
-
 def _fix_send_recv_opts(
     opts: Sequence[str],
     *,
@@ -1159,6 +1082,50 @@ def _fix_send_recv_opts(
             if has_arg:
                 results.append(arg)
     return results, sorted(x_names), [opt for opt, _ in parsed_opts], parsed_opts
+
+
+_HELPER_PROGRAM_OPTS: Final[Mapping[str, tuple[str, tuple[str, ...]]]] = {
+    # getopt short and long specs. A colon or trailing '=' denotes a required argument.
+    "pv": ("", ("interval=", "buffer-size=")),
+    "mbuffer": ("m:W:", ()),
+    "zstd": ("0123456789", ("threads=", "fast=", "ultra")),
+    "lz4": ("0123456789", ("threads=", "fast=", "best")),
+    "pzstd": ("0123456789p:", ("ultra",)),
+    "pigz": ("0123456789p:", ("fast", "best")),
+    "gzip": ("0123456789", ("fast", "best")),
+}
+
+
+def _validate_helper_program_opts(program: str, opts: Sequence[str]) -> list[tuple[str, str]]:
+    """Validates helper CLI options against their getopt specs."""
+    short_opts, long_opts = _HELPER_PROGRAM_OPTS[program]
+    reject_non_hyphens: bool = program != "mbuffer"
+    option = f"--{program if program in ('pv', 'mbuffer') else 'compression'}-program-opts"
+    normalized_long_opts: set[str] = {long_opt.removesuffix("=") for long_opt in long_opts}
+
+    for opt in opts:
+        if reject_non_hyphens or opt in ("-", "--"):
+            if opt in ("-", "--") or not opt.startswith("-"):
+                die(
+                    f"{option}: Each whitespace-separated token must start with '-' "
+                    f"and must not be '-' or '--': {opt!r}. "
+                    "Attach option values, e.g. --threads=4 instead of --threads 4."
+                )
+        if opt.startswith("--"):  # reject abbreviations here as getopt would accept them
+            name: str = opt[2:].split("=", 1)[0]
+            if name not in normalized_long_opts:
+                die(f"{option}: Invalid option for {program}: {opt!r}")
+
+    try:
+        parsed, operands = getopt.getopt(opts, short_opts, long_opts)
+    except getopt.GetoptError as err:
+        die(f"{option}: {err}")
+    if operands:
+        die(f"{option}: Unexpected positional arguments: {operands!r}")
+    for opt, value in parsed:
+        if value.startswith("-"):
+            die(f"{option}: Invalid argument for {opt}: {value!r}")
+    return parsed
 
 
 _SSH_MASTER_DOMAIN_SOCKET_FILE_PID_REGEX: Final[re.Pattern[str]] = re.compile(r"^[0-9]+")  # see local_ssh_command()

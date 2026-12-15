@@ -357,7 +357,7 @@ class ProgressReporter:
     def _get_update_intervals(self) -> tuple[float, float]:
         """Extracts polling intervals from ``pv_program_opts``."""
         parser = CustomArgumentParser(allow_abbrev=False)
-        parser.add_argument("--interval", "-i", type=float, default=1)
+        parser.add_argument("--interval", "-i", type=lambda s: float(s.replace(",", ".")), default=1)
         parser.add_argument("--average-rate-window", "-m", type=float, default=30)
         args, _ = parser.parse_known_args(args=self._pv_program_opts)
         interval: float = min(60 * 60, max(args.interval, 0.1))

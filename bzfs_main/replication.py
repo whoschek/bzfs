@@ -54,6 +54,9 @@ from typing import (
 from bzfs_main.argparse_actions import (
     has_timerange_filter,
 )
+from bzfs_main.argparse_cli import (
+    MBUFFER_PROGRAM_OPTS_DEFAULT,
+)
 from bzfs_main.configuration import (
     is_same_remote,
 )
@@ -1077,13 +1080,19 @@ def _decode_resume_token(
 def _mbuffer_cmd(p: Params, loc: str, recordsize: int) -> str:
     """Use mbuffer in the network pipe between 'zfs send' and 'zfs receive' to smooth out the rate of data flow and prevent
     bottlenecks caused by network latency or speed fluctuation."""
-    recordsize = max(recordsize, 2 * 1024 * 1024)
-    mbuffer_program_opts: list[str] = [p.mbuffer_program, "-s", str(recordsize), *p.mbuffer_program_opts]
+    mbuffer_program_opts: list[str] = [p.mbuffer_program, "-q", "-s", str(max(recordsize, 2 * 1024 * 1024))]
+
+    # Without -m, mbuffer would use its default block count of ~1024 blocks * 2 MB (from -s) for a total of 2 GB; too high.
+    # Thus, we inject -m 128M as a much more reasonable default, which the user can override because the last -m wins.
+    mbuffer_program_opts += MBUFFER_PROGRAM_OPTS_DEFAULT
+    mbuffer_program_opts += p.mbuffer_program_opts
+
     if (platform.system() == "FreeBSD" or p.available_programs.get(loc, {}).get("os") == "FreeBSD") and not any(
         opt.startswith("-W") for opt in p.mbuffer_program_opts
     ):
         # workaround to prevent deadlock due to spurious mbuffer race on FreeBSD's bidirectional stderr pipe
         mbuffer_program_opts += ["-W300"]  # trigger timeout when I/O activity has stalled for > N seconds, then retry
+
     if p.bwlimit:
         mbuffer_program_opts += ["-R" if loc == "src" else "-r", p.bwlimit.upper()]
     return shlex.join(mbuffer_program_opts)

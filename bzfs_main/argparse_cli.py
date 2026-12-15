@@ -85,6 +85,21 @@ ZFS_RECV_O_INCLUDE_REGEX_DEFAULT: Final[str] = "|".join(
         "xattr",
     ]
 )
+MBUFFER_PROGRAM_OPTS_DEFAULT: Final[tuple[str, ...]] = ("-m", "128M")
+_PV_PROGRAM_OPTS_DEFAULT: Final[tuple[str, ...]] = (
+    "--interval=1",
+    "--buffer-size=2M",
+)
+PV_PROGRAM_OPTS_DEFAULT: Final[tuple[str, ...]] = (
+    "--progress",
+    "--timer",
+    "--eta",
+    "--fineta",
+    "--rate",
+    "--average-rate",
+    "--bytes",
+    "--width=120",
+) + _PV_PROGRAM_OPTS_DEFAULT
 
 
 def argument_parser() -> argparse.ArgumentParser:
@@ -1368,11 +1383,13 @@ $ {PROG_NAME} tank1/foo/bar tank2/boo/bar --dryrun --recursive --force --delete-
                                           "compression-at-rest.\n\n")
     parser.add_argument(
         "--compression-program-opts", default="-1", metavar="STRING",
-        help="The options to be passed to the compression program on the compression step (optional). "
-             "Default is '%(default)s' (fastest).\n\n"
-             "The value is split on whitespace. Each token must start with '-' and must not be '-' or '--'. Attach option "
-             "values using the compression program's syntax, e.g. '--threads=4' or '-T4' for zstd instead of '--threads 4'."
-             "\n\n")
+        help="Space-separated options passed to the compression step. Default is '%(default)s'. "
+             "All compressors accept numeric compression levels, e.g. `-2`.\n\n"
+             "zstd and lz4 also accept `--threads=N` and `--fast=N`. "
+             "zstd and pzstd also accept `--ultra`. "
+             "lz4 also accepts `--best`. "
+             "pzstd and pigz also accept `-p<N>`. "
+             "pigz and gzip also accept `--fast` and `--best`.\n\n")
     parser.add_argument(
         "--mbuffer-program", default="mbuffer", choices=["mbuffer", DISABLE_PRG],
         help=hlp("mbuffer") + msg.rstrip() + " The use is auto-disabled if data is transferred locally "
@@ -1380,8 +1397,9 @@ $ {PROG_NAME} tank1/foo/bar tank2/boo/bar --dryrun --recursive --force --delete-
                                              "of data flow and prevent bottlenecks caused by network latency or "
                                              "speed fluctuation.\n\n")
     parser.add_argument(
-        "--mbuffer-program-opts", default="-q -m 128M", metavar="STRING",
-        help="Options to be passed to 'mbuffer' program (optional). Default: '%(default)s'.\n\n")
+        "--mbuffer-program-opts", default="", metavar="STRING",
+        help=f"Space-separated options passed to `mbuffer`. Default is '{' '.join(MBUFFER_PROGRAM_OPTS_DEFAULT)}'. "
+             "Allowed options are `-m` and `-W`.\n\n")
     parser.add_argument(
         "--ps-program", default="ps", choices=["ps", DISABLE_PRG],
         help=hlp("ps") + msg)
@@ -1389,11 +1407,9 @@ $ {PROG_NAME} tank1/foo/bar tank2/boo/bar --dryrun --recursive --force --delete-
         "--pv-program", default="pv", choices=["pv", DISABLE_PRG],
         help=hlp("pv") + msg.rstrip() + " This is used for bandwidth rate-limiting and progress monitoring.\n\n")
     parser.add_argument(
-        "--pv-program-opts", metavar="STRING",
-        default="--progress --timer --eta --fineta --rate --average-rate --bytes --interval=1 --width=120 --buffer-size=2M",
-        help="The options to be passed to the 'pv' program (optional). Default: '%(default)s'.\n\n"
-             "The value is split on whitespace. Each token must start with '-' and must not be '-' or '--'. Attach option "
-             "values, e.g. '--interval=1' or '-B2M', instead of '--interval 1' or '-B 2M'.\n\n")
+        "--pv-program-opts", default="", metavar="STRING",
+        help=f"Space-separated options passed to `pv`. Default is '{' '.join(_PV_PROGRAM_OPTS_DEFAULT)}'. "
+             "Allowed options are `--interval=SECONDS` and `--buffer-size=SIZE`.\n\n")
     parser.add_argument(
         "--shell-program", default="sh", choices=["sh", DISABLE_PRG],
         help=hlp("sh") + msg)

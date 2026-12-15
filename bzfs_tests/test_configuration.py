@@ -1144,27 +1144,72 @@ class TestAdditionalHelpers(AbstractTestCase):
         self.assertIn("sources", rep)
         self.assertIn("targets", rep)
 
-    def test_pv_program_opts_disallows_dangerous_options(self) -> None:
-        """Confirms that initialization fails if --pv-program-opts contains the forbidden -f or --log-file options."""
-        # Test Case 1: The short-form option '-f' should be rejected.
-        malicious_opts_short = "--bytes -f /etc/hosts"
-        args_short = self.argparser_parse_args(["src", "dst", f"--pv-program-opts={malicious_opts_short}"])
-        with self.assertRaises(SystemExit):
-            self.make_params(args=args_short)
+    def test_pv_program_opts_rejects_unsupported_options(self) -> None:
+        """Only explicit tuning options belong in the user input. bzfs supplies the output format and rate limit."""
+        for opt in [
+            "--bytes",
+            "--progress",
+            "--width=80",
+            "--rate-limit=20M",
+            "--average-rate-window=60",
+            "--no-splice",
+            "-i1",
+            "-B2M",
+            "-ptebar",
+            "-f /etc/hosts",
+            "--log-file=/tmp/output",
+            "--last-written=16",
+            "--format=%b",
+            "--delay-start=5",
+            "--skip-errors",
+            "--size=1M",
+            "-O",
+            "--sparse-output",
+            "-k",
+            "--bits",
+            "--height=20",
+            "-uplain",
+            "-J1M",
+            "--unknown",
+            "--inter=1",
+            "--inter 1",
+            "--interval",
+            "--interval --bytes",
+            "--interval --buffer-size=2M",
+            "--interval= 1",
+            "--interval 1 other.zfs",
+            "other.zfs",
+            "-",
+            "--",
+        ]:
+            with self.subTest(opt=opt):
+                if opt == "--" and sys.version_info < (3, 11):
+                    self.skipTest("Python < 3.11 argparse turns '--option=--' into an empty list")
+                args = self.argparser_parse_args(["src", "dst", f"--pv-program-opts={opt}"])
+                with self.assertRaises(SystemExit) as cm:
+                    self.make_params(args=args)
+                self.assertEqual(DIE_STATUS, cm.exception.code)
 
-        # Test Case 2: The long-form option '--log-file' should be rejected.
-        malicious_opts_long = "--progress --log-file /etc/shadow"
-        args_long = self.argparser_parse_args(["src", "dst", f"--pv-program-opts={malicious_opts_long}"])
-        with self.assertRaises(SystemExit):
-            self.make_params(args=args_long)
-
-        # Test Case 3: A valid set of options should instantiate successfully.
-        valid_opts = "--bytes --progress --rate"
-        args_valid = self.argparser_parse_args(["src", "dst", f"--pv-program-opts={valid_opts}"])
-
-        # This should not raise an exception.
-        params_valid = self.make_params(args=args_valid)
-        self.assertIn("--rate", params_valid.pv_program_opts)
+    def test_pv_program_opts_always_include_progress_fields(self) -> None:
+        """Defaults and empty overrides must both produce the complete command needed to parse pv logs."""
+        for extra in [[], ["--pv-program-opts="]]:
+            with self.subTest(extra=extra):
+                params = self.make_params(self.argparser_parse_args(["src", "dst", *extra]))
+                self.assertEqual(
+                    (
+                        "--progress",
+                        "--timer",
+                        "--eta",
+                        "--fineta",
+                        "--rate",
+                        "--average-rate",
+                        "--bytes",
+                        "--width=120",
+                        "--interval=1",
+                        "--buffer-size=2M",
+                    ),
+                    params.pv_program_opts,
+                )
 
     def test_compression_program_opts_disallows_dangerous_options(self) -> None:
         malicious_opts_short = "-o /etc/hosts"
@@ -1182,42 +1227,8 @@ class TestAdditionalHelpers(AbstractTestCase):
         params_valid = self.make_params(args=args_valid)
         self.assertIn("-9", params_valid.compression_program_opts)
 
-    def test_pv_program_opts_rejects_operands_and_separate_values(self) -> None:
-        """Rejects input operands and separate values through CLI parsing without executing pv or accessing input files."""
-        for extra_opts in [
-            "/var/tmp/other.zfs",
-            "other.zfs",
-            "output=x",
-            "-",
-            "--",
-            "-- -other.zfs",
-            "--interval 1",
-            "-B 2M",
-            "-F label",
-        ]:
-            with self.subTest(extra_opts=extra_opts):
-                opts = f"--bytes --eta --fineta --average-rate {extra_opts}"
-                args = self.argparser_parse_args(["src", "dst", f"--pv-program-opts={opts}"])
-                with self.assertRaises(SystemExit) as cm:
-                    self.make_params(args=args)
-                self.assertEqual(DIE_STATUS, cm.exception.code)
-
-    def test_pv_program_opts_preserves_defaults_and_attached_values(self) -> None:
-        """Keeps defaults and attached values, including filename-like format text, without invoking the helper."""
-        for extra_opts in [None, "--interval=1 --buffer-size=2M --format=/var/tmp/example.zfs", "-i1 -B2M -F/path"]:
-            with self.subTest(extra_opts=extra_opts):
-                argv = ["src", "dst"]
-                if extra_opts is not None:
-                    argv.append(f"--pv-program-opts=--bytes --eta --fineta --average-rate {extra_opts}")
-                args = self.argparser_parse_args(argv)
-                params = self.make_params(args=args)
-                self.assertEqual(tuple(args.pv_program_opts.split()), params.pv_program_opts)
-
-    def test_compression_program_opts_rejects_file_options(self) -> None:
-        """Rejects file-list input, trace output, source removal and output flags after zstd's dictionary flag.
-
-        CLI parsing keeps file operands inert while covering the distinct compressor-specific hazards.
-        """
+    def test_compression_program_opts_rejects_unsupported_options(self) -> None:
+        """Reject file operations, unsupported modes and invalid short options for the selected compressor."""
         for program, opts in [
             ("zstd", "--traceextra=unused-trace-file"),
             ("zstd", "--trace-extra=unused-trace-file"),
@@ -1239,6 +1250,60 @@ class TestAdditionalHelpers(AbstractTestCase):
             ("zstd", "--rm unused-source-file"),
             ("lz4", "--rm unused-source-file"),
             ("pzstd", "--rm unused-source-file"),
+            ("zstd", "-q"),
+            ("zstd", "--quiet"),
+            ("zstd", "--format=zstd"),
+            ("zstd", "--size-hint=1234"),
+            ("zstd", "--adapt"),
+            # ("zstd", "--fast"),
+            # ("zstd", "--fast="),
+            ("zstd", "--long"),
+            ("zstd", "--long=25"),
+            ("zstd", "--long 25"),
+            ("zstd", "--train-cover=k=64"),
+            ("zstd", "--patch-from=reference"),
+            ("zstd", "--patch-apply=reference"),
+            ("zstd", "--stream-size=1234"),
+            ("zstd", "--thr=4"),
+            ("zstd", "--threads"),
+            ("zstd", "--threads -1"),
+            ("zstd", "--threads=-1"),
+            ("zstd", "--single-thread"),
+            ("zstd", "-19T2"),
+            ("zstd", "-T2d"),
+            ("zstd", "-p4"),
+            ("zstd", "-qD=dictionary--trace"),
+            ("zstd", "-qD=--filelist"),
+            ("lz4", "-qDdictionary"),
+            ("lz4", "--fast"),
+            # ("lz4", "--fast="),
+            ("lz4", "--single-thread"),
+            ("lz4", "-12T2"),
+            ("lz4", "-T2d"),
+            ("lz4", "-l"),
+            ("lz4", "-BD"),
+            ("lz4", "-B4d"),
+            ("lz4", "--list"),
+            ("lz4", "-b1"),
+            ("lz4", "-p"),
+            ("pzstd", "--version"),
+            ("pzstd", "-H"),
+            ("pzstd", "-q"),
+            ("pzstd", "--processes=4"),
+            ("pzstd", "-p -1"),
+            ("pigz", "-qAfoo"),
+            ("pigz", "-H"),
+            ("pigz", "-b128"),
+            ("pigz", "--blocksize=128"),
+            ("pigz", "-l"),
+            ("pigz", "--processes=4"),
+            ("pigz", "-p-1"),
+            ("gzip", "--r"),
+            ("gzip", "-qS.foo"),
+            ("gzip", "-p4"),
+            ("gzip", "-n"),
+            ("gzip", "--no-name"),
+            ("gzip", "--lic"),
         ]:
             with self.subTest(program=program, opts=opts):
                 args = self.argparser_parse_args(
@@ -1248,9 +1313,8 @@ class TestAdditionalHelpers(AbstractTestCase):
                     self.make_params(args=args)
                 self.assertEqual(DIE_STATUS, cm.exception.code)
 
-    def test_compression_program_opts_rejects_operands_and_separate_values(self) -> None:
-        """Rejects input operands and separate values for each compressor through CLI parsing, without opening files or
-        executing helpers, so validation cannot substitute a file for the replication stream."""
+    def test_compression_program_opts_rejects_operands_and_invalid_values(self) -> None:
+        """Reject operands and spellings that would make a compressor read a file instead of the replication stream."""
         for program in ["zstd", "lz4", "pzstd", "pigz", "gzip"]:
             for opts in [
                 "/var/tmp/other.zfs",
@@ -1263,8 +1327,21 @@ class TestAdditionalHelpers(AbstractTestCase):
                 "-1 other.zfs",
                 "-1\tother.zfs",
                 "-1\nother.zfs",
-                "--threads 4",
-                "-p 4",
+                "--out",
+                "-out",
+                "-1 --unknown",
+                "-?",
+                "--threads= 4",
+                "--threads 4 other.zfs",
+                "--threads --fast=2",
+                "--thr 4",
+                "--fast 2 3",
+                "-T",
+                "-T4",
+                "-T 4",
+                "--processes 4",
+                "-p",
+                "-p 4 other.zfs",
                 "-D dictionary",
                 "-qD dictionary--trace",
             ]:
@@ -1279,9 +1356,8 @@ class TestAdditionalHelpers(AbstractTestCase):
                     self.assertEqual(DIE_STATUS, cm.exception.code)
 
     def test_compression_program_opts_preserves_defaults_and_empty_options(self) -> None:
-        """Keeps default and explicitly empty tuning options for each compressor using CLI parsing only, since neither
-        supplies a file operand or requires helper execution."""
-        for program in ["zstd", "lz4", "pzstd", "pigz", "gzip"]:
+        """Accepts the default level and empty options even when compression is disabled."""
+        for program in ["zstd", "lz4", "pzstd", "pigz", "gzip", "-"]:
             for opts in [None, "", " \t\n"]:
                 with self.subTest(program=program, opts=opts):
                     argv = ["src", "dst", f"--compression-program={program}"]
@@ -1292,9 +1368,25 @@ class TestAdditionalHelpers(AbstractTestCase):
                     self.assertEqual(("-1",) if opts is None else (), params.compression_program_opts)
 
     def test_compression_program_opts_preserves_program_specific_options(self) -> None:
-        """Preserves attached zstd dictionary values and FreeBSD gzip's recursive abbreviation through CLI parsing only,
-        so option validation respects compressor-specific syntax without executing helpers."""
-        for program, opts in [("zstd", "-qD=dictionary--trace"), ("gzip", "--r -1")]:
+        """Check that attached values and compression levels survive validation."""
+        for program, opts in [
+            ("zstd", "--threads=4 --fast=2"),
+            ("zstd", "--threads=0 --ultra -22"),
+            ("zstd", "--threads=1"),
+            ("lz4", "-12 --threads=4"),
+            ("lz4", "--threads=4 --fast=2"),
+            ("lz4", "--threads=1 --best"),
+            ("pzstd", "-p4 -19"),
+            ("pzstd", "-p12"),
+            ("pzstd", "--ultra -22"),
+            ("pigz", "-p4 --fast"),
+            ("pigz", "-p12"),
+            ("pigz", "--best"),
+            ("gzip", "--fast"),
+            ("gzip", "--best"),
+            ("gzip", "-9"),
+            ("-", "--threads=4"),
+        ]:
             with self.subTest(program=program, opts=opts):
                 args = self.argparser_parse_args(
                     ["src", "dst", f"--compression-program={program}", f"--compression-program-opts={opts}"]
@@ -1303,7 +1395,7 @@ class TestAdditionalHelpers(AbstractTestCase):
                 self.assertEqual(tuple(opts.split()), params.compression_program_opts)
 
     def test_program_opts_disallows_forbidden_options_with_option_arguments(self) -> None:
-        """Rejects forbidden options with separate or attached option-arguments through the shared POSIX option validator."""
+        """Rejects forbidden options regardless of how their arguments are attached."""
         cases = [
             ("pv", "-o/tmp/output"),
             ("pv", "-P/tmp/pid"),
@@ -1312,14 +1404,18 @@ class TestAdditionalHelpers(AbstractTestCase):
             ("pv", "-o"),
             ("pv", "--output=x"),
             ("pv", "--output"),
+            ("pv", "--interval --output=x"),
             ("compression", "-o/tmp/output"),
             ("compression", "-o=x"),
             ("compression", "-o"),
             ("compression", "--output-file=x"),
             ("compression", "--output-file"),
-            ("mbuffer", "-M50M -o/tmp/output"),
+            ("compression", "--threads --output-file=x"),
+            ("mbuffer", "-m -o /tmp/output"),
+            ("mbuffer", "-m -W300"),
         ]
         mbuffer_forbidden_args = [
+            ("-s", "16k"),
             ("-i", "/tmp/input"),
             ("-I", "12345"),
             ("-o", "/tmp/output"),
@@ -1330,7 +1426,20 @@ class TestAdditionalHelpers(AbstractTestCase):
             ("-A", "/bin/true"),
         ]
         mbuffer_opts = [f"{opt}{separator}{value}" for opt, value in mbuffer_forbidden_args for separator in (" ", "", "=")]
-        cases += [("mbuffer", f"-q -m 16M {opt}") for opt in ["-L", "-t"] + mbuffer_opts]
+        mbuffer_opts += ["-L", "-t", "-D1T", "-n 2", "-h", "--help", "-V", "--version", "-H", "--md5", "--hash list"]
+        mbuffer_opts += ["-", "--", "file", "128M", "-m", "-m 1M 2M", "-q", "-q?", "--unknown"]
+        mbuffer_opts += [
+            "-M50M",
+            "--tcpbuffer=1M",
+            "-r20M",
+            "-R20M",
+            "-b10",
+            "-p10",
+            "-P10",
+            "-u1",
+            "-v0",
+        ]
+        cases += [("mbuffer", f"-m 16M {opt}") for opt in mbuffer_opts]
         for program, opt in cases:
             with self.subTest(program=program, opt=opt):
                 args = self.argparser_parse_args(["src", "dst", f"--{program}-program-opts={opt}"])
@@ -1338,128 +1447,30 @@ class TestAdditionalHelpers(AbstractTestCase):
                     self.make_params(args=args)
                 self.assertEqual(DIE_STATUS, cm.exception.code)
 
-    def test_program_opts_preserves_option_arguments_and_non_option_arguments(self) -> None:
-        """Preserves safe options, option-arguments and non-option arguments to prevent false positives in POSIX validation."""
+    def test_program_opts_preserves_allowed_values(self) -> None:
+        """Keeps attached values and mbuffer's separate values in their original argument positions."""
         for program, opts in [
-            ("pv", ("--foo=--output=x", "-Foutput=o", "--format=output=o", "-L20M")),
-            ("compression", ("-19", "-T2", "--format=zstd")),
-            ("mbuffer", ()),
-            ("mbuffer", ("-q", "-m", "128M")),
-            ("mbuffer", ("-q", "-m128M", "-M50MiB")),
-            ("mbuffer", ("-M", "50MiB")),
-            ("mbuffer", ("-q", "-m128M", "-s2M", "-W300", "-r20M", "-R20M", "--tcpbuffer", "1M")),
+            ("compression", ("-19", "--threads=2")),
+            ("mbuffer", ("-m", "64M")),
+            ("mbuffer", ("-m64M", "-W300")),
         ]:
             with self.subTest(program=program, opts=opts):
                 args = self.argparser_parse_args(["src", "dst", f"--{program}-program-opts={' '.join(opts)}"])
                 params = self.make_params(args=args)
                 self.assertEqual(opts, getattr(params, f"{program}_program_opts"))
 
-    def test_program_opts_disallows_combined_short_posix_options(self) -> None:
-        """Rejects forbidden options among combined short POSIX options through each caller's public CLI options."""
-        for program, forbidden in [("compression", "o"), ("mbuffer", "iIoOlLtTaA"), ("pv", "ofSYXUdRPMNc")]:
-            for option_char in forbidden:
-                for suffix in ("", " /tmp/output", "/tmp/output", "=/tmp/output"):
-                    opts = f"-q{option_char}{suffix}"
-                    with self.subTest(program=program, opts=opts):
-                        args = self.argparser_parse_args(["src", "dst", f"--{program}-program-opts={opts}"])
-                        with self.assertRaises(SystemExit) as cm:
-                            self.make_params(args=args)
-                        self.assertEqual(DIE_STATUS, cm.exception.code)
-
-    def test_compression_program_opts_disallows_options_after_numbers(self) -> None:
-        """Rejects forbidden options in zstd's combined short options, including after compression levels and numeric
-        option-arguments."""
-        for opts in ["-19qo /tmp/output", "-qT2o/tmp/output", "-qSo/tmp/output"]:
-            with self.subTest(opts=opts):
-                args = self.argparser_parse_args(["src", "dst", f"--compression-program-opts={opts}"])
+    def test_program_opts_rejects_options_hidden_in_groups(self) -> None:
+        """Reject disallowed flags grouped with valid flags or compression levels."""
+        for program, opts in [
+            ("compression", "-19o/tmp/output"),
+            ("mbuffer", "-o/tmp/output"),
+            ("mbuffer", "-I1234"),
+        ]:
+            with self.subTest(program=program, opts=opts):
+                args = self.argparser_parse_args(["src", "dst", f"--{program}-program-opts={opts}"])
                 with self.assertRaises(SystemExit) as cm:
                     self.make_params(args=args)
                 self.assertEqual(DIE_STATUS, cm.exception.code)
-
-    def test_program_opts_preserves_combined_short_posix_options_and_option_arguments(self) -> None:
-        """Preserves combined short POSIX options and attached option-arguments containing forbidden option characters."""
-        for program, opts in [
-            ("pv", ("-ptebar", "-pFoutput=o", "-qL20M", "-B2M", "-s1T")),
-            ("compression", ("-q19T2", "--format=zstd")),
-            ("mbuffer", ("-q", "-v0", "-s2M", "-m128M", "-D1T")),
-        ]:
-            with self.subTest(program=program, opts=opts):
-                args = self.argparser_parse_args(["src", "dst", f"--{program}-program-opts={' '.join(opts)}"])
-                params = self.make_params(args=args)
-                self.assertEqual(opts, getattr(params, f"{program}_program_opts"))
-
-    def test_compression_program_opts_preserves_attached_option_arguments(self) -> None:
-        """Respects attached option-arguments through CLI parsing so values remain intact without invoking compressors."""
-        for program, opts in [
-            ("zstd", "-qD=--filelist"),
-            ("zstd", "--threads=4"),
-            ("zstd", "-T4"),
-            ("lz4", "-qDdictionary"),
-            ("pzstd", "-p4"),
-            ("gzip", "-qS.foo"),
-            ("gzip", "-qb15"),
-            ("pigz", "-qAfoo"),
-            ("pigz", "-p4"),
-        ]:
-            with self.subTest(program=program, opts=opts):
-                args = self.argparser_parse_args(
-                    ["src", "dst", f"--compression-program={program}", f"--compression-program-opts={opts}"]
-                )
-                params = self.make_params(args=args)
-                self.assertEqual((opts,), params.compression_program_opts)
-
-    def test_validate_posix_opts_reports_forbidden_options(self) -> None:
-        """Reports normalized options once per command-line argument, checking subsequent arguments after an attached
-        option-argument."""
-        args = ["-qof/path", "-pvS", "--trace=/tmp/trace", "--foo=--output=x", "output=o", "-qFoutput=o", "-qL20M", "-qo"]
-        args += ["--", "-", ""]
-        self.assertEqual(
-            ["-o", "-S", "--trace", "-o"],
-            list(configuration._validate_posix_opts({"-o", "-S", "-M", "--trace"}, iter(args), short_opts_with_args="FLo")),
-        )
-
-    def test_program_opts_disallows_abbreviated_long_options(self) -> None:
-        """Rejects forbidden GNU-style long-option abbreviations, including ambiguous prefixes, for pv and gzip."""
-        cases = [
-            ("pv", "--out"),
-            ("pv", "--out /tmp/output"),
-            ("pv", "--out=/tmp/output"),
-            ("pv", "--pidf=/tmp/pid"),
-            ("pv", "--sto"),
-            ("pv", "--s"),
-            ("compression", "--out"),
-            ("compression", "--out /tmp/output"),
-            ("compression", "--out=/tmp/output"),
-        ]
-        for program, opts in cases:
-            with self.subTest(program=program, opts=opts):
-                args = self.argparser_parse_args(
-                    ["src", "dst", "--compression-program=gzip", f"--{program}-program-opts={opts}"]
-                )
-                with self.assertRaises(SystemExit) as cm:
-                    self.make_params(args=args)
-                self.assertEqual(DIE_STATUS, cm.exception.code)
-
-    def test_compression_program_opts_preserves_exact_long_option_matching(self) -> None:
-        """Keeps exact long-option matching for compressors whose parsers do not support GNU-style abbreviations."""
-        for program in ["zstd", "lz4", "pzstd", "pigz"]:
-            with self.subTest(program=program):
-                args = self.argparser_parse_args(
-                    ["src", "dst", f"--compression-program={program}", "--compression-program-opts=--out"]
-                )
-                params = self.make_params(args=args)
-                self.assertEqual(("--out",), params.compression_program_opts)
-
-    def test_validate_posix_opts_abbreviated_long_options(self) -> None:
-        """Checks opt-in conservative prefix matching, preserving unrelated arguments and excluding bare -- from matching."""
-        forbidden = {"-o", "--output", "--stop-at-size", "--store-and-forward"}
-        args = ["--out", "/tmp/output", "--out=/tmp/output", "--o", "--sto", "--output", "-qo/tmp/output"]
-        args += ["--output-extra", "--format=--out", "output", "--", "--=value", "-", ""]
-        self.assertEqual(["--output", "-o"], list(configuration._validate_posix_opts(forbidden, iter(args))))
-        self.assertEqual(
-            ["--out", "--out", "--o", "--sto", "--output", "-o"],
-            list(configuration._validate_posix_opts(forbidden, iter(args), allow_abbreviations=True)),
-        )
 
     def test_logparams_handles_setup_cleanup_race(self) -> None:
         """Simulates a race where another bzfs instance deletes a sibling '.current/<run-id>/' directory while this process

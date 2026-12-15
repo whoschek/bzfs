@@ -896,11 +896,7 @@ class LocalTestCase(IntegrationTestCase):
     def test_progress_reporter_validation(self) -> None:
         self.setup_basic()
 
-        # --pv-program-opts must contain one of --bytes or --bits for progress metrics to function
-        self.run_bzfs(ibase.SRC_ROOT_DATASET, ibase.DST_ROOT_DATASET, "--pv-program-opts=", expected_status=DIE_STATUS)
-        self.assert_snapshots(ibase.DST_ROOT_DATASET, 0)
-
-        # --pv-program-opts must contain --eta for progress report line to function
+        # --pv-program-opts must not contain output options like --bytes as bzfs provides these automatically
         self.run_bzfs(
             ibase.SRC_ROOT_DATASET,
             ibase.DST_ROOT_DATASET,
@@ -910,31 +906,11 @@ class LocalTestCase(IntegrationTestCase):
         )
         self.assert_snapshots(ibase.DST_ROOT_DATASET, 0)
 
-        # --pv-program-opts must contain --eta --fineta --average-rate for progress report line to function
-        self.run_bzfs(
-            ibase.SRC_ROOT_DATASET,
-            ibase.DST_ROOT_DATASET,
-            "--pv-program-opts=--bytes --eta",
-            isatty=True,
-            expected_status=DIE_STATUS,
-        )
-        self.assert_snapshots(ibase.DST_ROOT_DATASET, 0)
-
-        # --pv-program-opts must contain --eta --fineta --average-rate for progress report line to function
-        self.run_bzfs(
-            ibase.SRC_ROOT_DATASET,
-            ibase.DST_ROOT_DATASET,
-            "--pv-program-opts=--bytes --eta --average-rate",
-            isatty=True,
-            expected_status=DIE_STATUS,
-        )
-        self.assert_snapshots(ibase.DST_ROOT_DATASET, 0)
-
         # normal config passes
         self.run_bzfs(
             ibase.SRC_ROOT_DATASET,
             ibase.DST_ROOT_DATASET,
-            "--pv-program-opts=--bytes --eta --fineta --average-rate",
+            "--pv-program-opts=--interval=0.5 --buffer-size=1M",
             isatty=True,
         )
         self.assert_snapshots(ibase.DST_ROOT_DATASET, 3, "s")
@@ -983,7 +959,7 @@ class LocalTestCase(IntegrationTestCase):
                     "--recursive",
                     f"--threads={threads}",
                     f"--max-concurrent-ssh-sessions-per-tcp-connection={maxsessions}",
-                    "--mbuffer-program-opts=-q -m 16M",
+                    "--mbuffer-program-opts=-m 16M",
                 )
                 self.assert_snapshots(ibase.DST_ROOT_DATASET, 3, "s")
                 self.assert_snapshots(ibase.DST_ROOT_DATASET + "/foo", 3, "t")

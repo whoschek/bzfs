@@ -1379,18 +1379,6 @@ class TestJobMethods(AbstractTestCase):
         patterns = [r.pattern for r, _, _ in job.params.tmp_exclude_dataset_regexes]
         self.assertIn(include_exclude_dataset_regex("foo.*"), patterns)
 
-    def test_validate_once_requires_bytes_option(self) -> None:
-        """Missing --bytes or --bits in pv opts raises SystemExit."""
-        job = self.make_job(
-            [
-                "src",
-                "dst",
-                "--pv-program-opts=--eta",
-            ]
-        )
-        with self.assertRaises(SystemExit):
-            job.validate_once()
-
     def test_validate_once_compiles_snapshot_regex_filters(self) -> None:
         """Snapshot regex filters are compiled into pattern tuples."""
         job = self.make_job(["src", "dst"])
@@ -1450,76 +1438,6 @@ class TestJobMethods(AbstractTestCase):
         self.assertEqual(("/pool/dst/abs",), job.params.abs_include_datasets)
         patterns = [r.pattern for r, _, _ in job.params.tmp_include_dataset_regexes]
         self.assertIn(include_exclude_dataset_regex("rel"), patterns)
-
-    def test_validate_once_skips_pv_checks_when_disabled(self) -> None:
-        """No pv option validation occurs when pv program is disabled."""
-        job = self.make_job(
-            [
-                "--pv-program",
-                bzfs_main.detect.DISABLE_PRG,
-                "src",
-                "dst",
-            ]
-        )
-        job.validate_once()  # should not raise
-
-    def test_validate_once_requires_eta_option(self) -> None:
-        """Missing --eta or -e triggers validation error."""
-        job = self.make_job(
-            [
-                "src",
-                "dst",
-                "--pv-program-opts=--bytes --fineta --average-rate",
-            ]
-        )
-        with self.assertRaises(SystemExit):
-            job.validate_once()
-
-    def test_validate_once_requires_fineta_option(self) -> None:
-        """Missing --fineta or -I triggers validation error."""
-        job = self.make_job(
-            [
-                "src",
-                "dst",
-                "--pv-program-opts=--bytes --eta --average-rate",
-            ]
-        )
-        with self.assertRaises(SystemExit):
-            job.validate_once()
-
-    def test_validate_once_requires_average_rate_option(self) -> None:
-        """Missing --average-rate or -a triggers validation error."""
-        job = self.make_job(
-            [
-                "src",
-                "dst",
-                "--pv-program-opts=--bytes --eta --fineta",
-            ]
-        )
-        with self.assertRaises(SystemExit):
-            job.validate_once()
-
-    def test_validate_once_accepts_pv_options_long_forms(self) -> None:
-        """All long-form pv options pass validation."""
-        job = self.make_job(
-            [
-                "src",
-                "dst",
-                "--pv-program-opts=--bytes --eta --fineta --average-rate",
-            ]
-        )
-        job.validate_once()
-
-    def test_validate_once_accepts_pv_options_short_forms(self) -> None:
-        """Short-form pv options also satisfy validation checks."""
-        job = self.make_job(
-            [
-                "src",
-                "dst",
-                "--pv-program-opts=-b -e -I -a",
-            ]
-        )
-        job.validate_once()
 
     def test_latest_common_snapshot_considers_excluded_src_snapshots(self) -> None:
         """Purpose: Ensure incremental replication chooses the latest common base snapshot/bookmark by GUID among all

@@ -1799,10 +1799,11 @@ usage: bzfs [-h]
 
 <span id="--compression-program-opts" class="man-option-title">**--compression-program-opts** *STRING*</span> <a href="#--compression-program-opts" title="Permalink to --compression-program-opts" aria-label="Permalink to --compression-program-opts" class="man-option-permalink">&#x1F517;</a>
 
-- The options to be passed to the compression program on the compression step (optional). Default is '-1' (fastest).
+- Space-separated options passed to the compression step. Default is '-1'. All compressors accept numeric compression levels,
+  e.g. `-2`.
 
-  The value is split on whitespace. Each token must start with '-' and must not be '-' or '--'. Attach option values using
-  the compression program's syntax, e.g. '--threads=4' or '-T4' for zstd instead of '--threads 4'.
+  zstd and lz4 also accept `--threads=N` and `--fast=N`. zstd and pzstd also accept `--ultra`. lz4 also accepts `--best`.
+  pzstd and pigz also accept `-p<N>`. pigz and gzip also accept `--fast` and `--best`.
 
 <!-- -->
 
@@ -1816,7 +1817,7 @@ usage: bzfs [-h]
 
 <span id="--mbuffer-program-opts" class="man-option-title">**--mbuffer-program-opts** *STRING*</span> <a href="#--mbuffer-program-opts" title="Permalink to --mbuffer-program-opts" aria-label="Permalink to --mbuffer-program-opts" class="man-option-permalink">&#x1F517;</a>
 
-- Options to be passed to 'mbuffer' program (optional). Default: '-q -m 128M'.
+- Space-separated options passed to `mbuffer`. Default is '-m 128M'. Allowed options are `-m` and `-W`.
 
 <!-- -->
 
@@ -1835,11 +1836,8 @@ usage: bzfs [-h]
 
 <span id="--pv-program-opts" class="man-option-title">**--pv-program-opts** *STRING*</span> <a href="#--pv-program-opts" title="Permalink to --pv-program-opts" aria-label="Permalink to --pv-program-opts" class="man-option-permalink">&#x1F517;</a>
 
-- The options to be passed to the 'pv' program (optional). Default: '--progress --timer --eta --fineta --rate --average-rate
-  --bytes --interval=1 --width=120 --buffer-size=2M'.
-
-  The value is split on whitespace. Each token must start with '-' and must not be '-' or '--'. Attach option values, e.g.
-  '--interval=1' or '-B2M', instead of '--interval 1' or '-B 2M'.
+- Space-separated options passed to `pv`. Default is '--interval=1 --buffer-size=2M'. Allowed options are
+  `--interval=SECONDS` and `--buffer-size=SIZE`.
 
 <!-- -->
 

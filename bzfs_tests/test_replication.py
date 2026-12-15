@@ -200,7 +200,7 @@ def _prepare_r2r_job(
         compression_program="zstd",
         compression_program_opts=("-3",),
         mbuffer_program="mbuffer",
-        mbuffer_program_opts=("-q",),
+        mbuffer_program_opts=(),
         pv_program="pv",
         pv_program_opts=(),
         log_params=MagicMock(pv_log_file="/tmp/test.pv", quiet=True),
@@ -787,40 +787,24 @@ class TestReplication(AbstractTestCase):
         self.assertEqual("1MiB".rjust(7), _format_size(1048576))
 
     def test_mbuffer_cmd_formats_command_even_if_unavailable(self) -> None:
-        """Verifies mbuffer command formatting is independent of feature-selection policy."""
-        p = _make_params(
-            min_pipe_transfer_size=1,
-            src=MagicMock(is_nonlocal=True),
-            dst=MagicMock(is_nonlocal=False),
-            is_program_available=MagicMock(return_value=False),
-            mbuffer_program="mbuffer",
-            mbuffer_program_opts=("-O", "localhost:0"),
-            no_estimate_send_size=False,
-        )
-        watchdog = " -W300" if platform.system() == "FreeBSD" else ""
-        self.assertEqual(f"mbuffer -s 2097152 -O localhost:0{watchdog}", _mbuffer_cmd(p, "src", 1024))
+        """Check that the memory default precedes user overrides and the FreeBSD watchdog is added only when missing."""
+        for opts, expected in [(None, "-W300"), ("", "-W300"), ("-W 60", "-W 60"), ("-m64M -W60", "-m64M -W60")]:
+            with self.subTest(opts=opts):
+                extra = [] if opts is None else [f"--mbuffer-program-opts={opts}"]
+                p = self.make_params(self.argparser_parse_args(["src", "dst", *extra]))
+                p.available_programs["src"] = {"os": "FreeBSD"}
+                self.assertFalse(p.is_program_available("mbuffer", "src"))
+                self.assertEqual(f"mbuffer -q -s 2097152 -m 128M {expected}", _mbuffer_cmd(p, "src", 1024))
+                self.assertEqual(tuple((opts or "").split()), p.mbuffer_program_opts)
 
     def test_mbuffer_cmd_uses_bwlimit_for_send_and_receive(self) -> None:
-        """Verifies mbuffer uses the correct bwlimit flag for src and dst legs."""
-        cases = [
-            ("src", True, False, "-R"),
-            ("dst", False, True, "-r"),
-            ("local", True, True, "-r"),
-        ]
+        """Check that each leg preserves an explicit memory size and uses the correct bandwidth limit flag."""
+        p = self.make_params(self.argparser_parse_args(["src", "dst", "--mbuffer-program-opts=-m 16M", "--bwlimit=20m"]))
         watchdog = " -W300" if platform.system() == "FreeBSD" else ""
-        for loc, src_is_nonlocal, dst_is_nonlocal, rate_flag in cases:
+        for loc, rate_flag in [("src", "-R"), ("dst", "-r"), ("local", "-r")]:
             with self.subTest(loc=loc):
-                p = _make_params(
-                    min_pipe_transfer_size=1,
-                    src=MagicMock(is_nonlocal=src_is_nonlocal),
-                    dst=MagicMock(is_nonlocal=dst_is_nonlocal),
-                    is_program_available=MagicMock(return_value=True),
-                    mbuffer_program="mbuffer",
-                    mbuffer_program_opts=("-m", "8M"),
-                    bwlimit="20m",
-                    no_estimate_send_size=False,
-                )
-                self.assertEqual(f"mbuffer -s 2097152 -m 8M{watchdog} {rate_flag} 20M", _mbuffer_cmd(p, loc, 4096))
+                expected = f"mbuffer -q -s 2097152 -m 128M -m 16M{watchdog} {rate_flag} 20M"
+                self.assertEqual(expected, _mbuffer_cmd(p, loc, 4096))
 
     def test_compress_cmd_formats_command_even_if_unavailable(self) -> None:
         """Verifies compression command formatting is independent of feature-selection policy."""

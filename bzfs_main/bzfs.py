@@ -558,15 +558,6 @@ class Job:
             compile_regexes(include_regexes + dataset_regexes(p.src, p.dst, rel_include_datasets), suffix=suffix),
         )
 
-        if p.pv_program != DISABLE_PRG:
-            pv_program_opts_set = set(p.pv_program_opts)
-            if pv_program_opts_set.isdisjoint({"--bytes", "-b", "--bits", "-8"}):
-                die("--pv-program-opts must contain one of --bytes or --bits for progress metrics to function.")
-            if not p.log_params.quiet:
-                for opts in [["--eta", "-e"], ["--fineta", "-I"], ["--average-rate", "-a"]]:
-                    if pv_program_opts_set.isdisjoint(opts):
-                        die(f"--pv-program-opts must contain one of {', '.join(opts)} for progress report line to function.")
-
         src, dst = p.src, p.dst
         for remote in [src, dst]:
             r, loc = remote, remote.location
