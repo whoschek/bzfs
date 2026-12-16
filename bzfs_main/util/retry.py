@@ -235,7 +235,7 @@ def after_attempt_log_failure(outcome: AttemptOutcome) -> None:
     retryable_error: RetryableError = outcome.result
     if not outcome.is_exhausted:
         if log.isEnabledFor(config.info_loglevel):  # Retrying X in Y ms ...
-            m1: str = config.format_msg(config.display_msg, retryable_error)
+            m1: str = config.format_msg(outcome)
             m2: str = config.format_pair(retry.count + 1, policy.max_retries)
             m3: str = config.format_duration(outcome.sleep_nanos)
             log.log(config.info_loglevel, "%s", f"{m1}{m2} in {m3}{config.dots}", extra=config.extra)
@@ -246,7 +246,7 @@ def after_attempt_log_failure(outcome: AttemptOutcome) -> None:
             log.log(
                 config.warning_loglevel,
                 "%s",
-                f"{config.format_msg(config.display_msg, retryable_error)}"
+                f"{config.format_msg(outcome)}"
                 f"exhausted; giving up because {reason}the last "
                 f"{config.format_pair(retry.count, policy.max_retries)} retries across "
                 f"{config.format_pair(format_duration(outcome.elapsed_nanos), format_duration(policy.max_elapsed_nanos))} "
@@ -919,18 +919,23 @@ class RetryTiming:
 
 
 #############################################################################
-def _format_msg(display_msg: str, retryable_error: RetryableError) -> str:
+def _format_msg(outcome: AttemptOutcome) -> str:
     """Default implementation of ``format_msg`` callback for RetryConfig; creates simple log message; thread-safe."""
-    msg = display_msg + " " if display_msg else ""
-    errmsg: str = retryable_error.display_msg_str()
-    msg = msg + errmsg + " " if errmsg else msg
-    msg = msg if msg else "Retrying "
-    return msg
+    display_msg: str = outcome.retry.policy.config.display_msg
+    msg: str = f"{display_msg} " if display_msg else ""
+    assert isinstance(outcome.result, RetryableError)
+    errmsg: str = outcome.result.display_msg_str()
+    if errmsg:
+        msg = f"{msg}{errmsg} "
+    if msg:
+        return msg
+    return "Retrying "
 
 
 def _format_pair(first: object, second: object) -> str:
     """Default implementation of ``format_pair`` callback for RetryConfig; creates simple log message part; thread-safe."""
-    second = "∞" if INFINITY_MAX_RETRIES == second else second  # noqa: SIM300
+    if second == INFINITY_MAX_RETRIES:
+        second = "∞"
     return f"[{first}/{second}]"
 
 
@@ -941,7 +946,7 @@ class RetryConfig:
 
     display_msg: str = "Retrying"  # message prefix for retry log messages
     dots: str = " ..."  # suffix appended to retry log messages
-    format_msg: Callable[[str, RetryableError], str] = _format_msg  # lambda: display_msg, retryable_error
+    format_msg: Callable[[AttemptOutcome], str] = _format_msg  # lambda: outcome
     format_pair: Callable[[object, object], str] = _format_pair  # lambda: first, second
     format_duration: Callable[[int], str] = human_readable_duration  # lambda: nanos
     info_loglevel: int = logging.INFO  # loglevel used when not giving up

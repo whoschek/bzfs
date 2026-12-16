@@ -788,6 +788,23 @@ class TestCallWithRetries(unittest.TestCase):
         warning_msg = warning_call_args[2]
         self.assertTrue(warning_msg.startswith("Retrying exhausted; giving up because the last [1/1] retries"))
 
+    def test_default_format_msg(self) -> None:
+        """Checks that the default formatter leaves a space before the retry count."""
+        config = RetryConfig()
+        retry = Retry(0, 0, 0, 0, 0, RetryPolicy(config=config), None, (), None)
+        outcome = AttemptOutcome(retry, False, False, False, None, 0, 0, RetryableError(display_msg="connect"))
+        self.assertEqual("Retrying connect ", config.format_msg(outcome))
+
+    def test_call_with_retries_format_msg_receives_outcome(self) -> None:
+        """Uses one retry to check that format_msg can distinguish retrying from exhaustion."""
+        config = RetryConfig(format_msg=lambda outcome: "Budget " if outcome.is_exhausted else "Retry ")
+        policy = RetryPolicy(max_retries=1, max_sleep_secs=0, config=config)
+        log = logging.getLogger(self.id())
+        with self.assertLogs(log) as logs, self.assertRaises(RetryError):
+            call_with_retries(MagicMock(side_effect=RetryableError("fail")), policy=policy, log=log)
+        self.assertTrue(logs.records[0].getMessage().startswith("Retry "))
+        self.assertTrue(logs.records[1].getMessage().startswith("Budget exhausted"))
+
     def test_call_with_retries_custom_log_levels(self) -> None:
         """Ensures call_with_retries uses provided info and warning log levels."""
         retry_policy = RetryPolicy(
@@ -1962,7 +1979,7 @@ class TestRetryConfigCopy(unittest.TestCase):
         original = RetryConfig(
             display_msg="Retrying",
             dots=" ...",
-            format_msg=lambda msg, _err: msg,
+            format_msg=lambda outcome: outcome.retry.policy.config.display_msg,
             format_duration=lambda nanos: f"{nanos}ns",
             info_loglevel=logging.INFO,
             warning_loglevel=logging.WARNING,
