@@ -457,10 +457,10 @@ sudo -n ls                         # verify non-interactive sudo works
 # export bzfs_test_ssh_port=2222
 
 # Choose test scope
-# export bzfs_test_mode=unit       # unit tests only (takes < 5 seconds)
-export bzfs_test_mode=smoke        # small, quick integration test subset (takes < 1 minute)
-# export bzfs_test_mode=functional # most integration tests but only in a single local config (takes ~3 minutes)
-# unset bzfs_test_mode             # all tests (takes ~15 minutes)
+# export bzfs_test_mode=unit       # unit tests only (takes < 10 seconds)
+export bzfs_test_mode=smoke        # small, quick integration test subset (takes ~30 seconds)
+# export bzfs_test_mode=functional # most integration tests but only in a single local config (takes ~5 minutes)
+# unset bzfs_test_mode             # all tests (takes ~25 minutes)
 
 export bzfs_test_no_run_quietly=true  # print more than just a progress bar
 
