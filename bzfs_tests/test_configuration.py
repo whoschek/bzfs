@@ -1246,10 +1246,8 @@ class TestAdditionalHelpers(AbstractTestCase):
             ("zstd", "-Do=unused-output unused-dictionary"),
             ("zstd", "--rm"),
             ("lz4", "--rm"),
-            ("pzstd", "--rm"),
             ("zstd", "--rm unused-source-file"),
             ("lz4", "--rm unused-source-file"),
-            ("pzstd", "--rm unused-source-file"),
             ("zstd", "-q"),
             ("zstd", "--quiet"),
             ("zstd", "--format=zstd"),
@@ -1286,11 +1284,6 @@ class TestAdditionalHelpers(AbstractTestCase):
             ("lz4", "--list"),
             ("lz4", "-b1"),
             ("lz4", "-p"),
-            ("pzstd", "--version"),
-            ("pzstd", "-H"),
-            ("pzstd", "-q"),
-            ("pzstd", "--processes=4"),
-            ("pzstd", "-p -1"),
             ("pigz", "-qAfoo"),
             ("pigz", "-H"),
             ("pigz", "-b128"),
@@ -1315,7 +1308,7 @@ class TestAdditionalHelpers(AbstractTestCase):
 
     def test_compression_program_opts_rejects_operands_and_invalid_values(self) -> None:
         """Reject operands and spellings that would make a compressor read a file instead of the replication stream."""
-        for program in ["zstd", "lz4", "pzstd", "pigz", "gzip"]:
+        for program in ["zstd", "lz4", "pigz", "gzip"]:
             for opts in [
                 "/var/tmp/other.zfs",
                 "other.zfs",
@@ -1357,7 +1350,7 @@ class TestAdditionalHelpers(AbstractTestCase):
 
     def test_compression_program_opts_preserves_defaults_and_empty_options(self) -> None:
         """Accepts the default level and empty options even when compression is disabled."""
-        for program in ["zstd", "lz4", "pzstd", "pigz", "gzip", "-"]:
+        for program in ["zstd", "lz4", "pigz", "gzip", "-"]:
             for opts in [None, "", " \t\n"]:
                 with self.subTest(program=program, opts=opts):
                     argv = ["src", "dst", f"--compression-program={program}"]
@@ -1376,9 +1369,6 @@ class TestAdditionalHelpers(AbstractTestCase):
             ("lz4", "-12 --threads=4"),
             ("lz4", "--threads=4 --fast=2"),
             ("lz4", "--threads=1 --best"),
-            ("pzstd", "-p4 -19"),
-            ("pzstd", "-p12"),
-            ("pzstd", "--ultra -22"),
             ("pigz", "-p4 --fast"),
             ("pigz", "-p12"),
             ("pigz", "--best"),

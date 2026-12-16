@@ -8,7 +8,7 @@ __opts_bzfs='--bwlimit --cache-snapshots --compare-snapshot-lists --compression-
 __choices_bzfs() {
     case "$1" in
         --compare-snapshot-lists) echo all dst dst+all src src+all src+dst src+dst+all ;;
-        --compression-program) echo - gzip lz4 pigz pzstd zstd ;;
+        --compression-program) echo - gzip lz4 pigz zstd ;;
         --create-bookmarks) echo all hourly minutely none secondly ;;
         --delete-dst-snapshots) echo bookmarks snapshots ;;
         --delete-empty-dst-datasets) echo snapshots snapshots+bookmarks ;;

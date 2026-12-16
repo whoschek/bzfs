@@ -1377,18 +1377,18 @@ $ {PROG_NAME} tank1/foo/bar tank2/boo/bar --dryrun --recursive --force --delete-
 
     msg: str = f"Use '{DISABLE_PRG}' to disable the use of this program.\n\n"
     parser.add_argument(
-        "--compression-program", default="zstd", choices=["zstd", "lz4", "pzstd", "pigz", "gzip", DISABLE_PRG],
+        "--compression-program", default="zstd", choices=["zstd", "lz4", "pigz", "gzip", DISABLE_PRG],
         help=hlp("zstd") + msg.rstrip() + " The use is auto-disabled if data is transferred locally instead of via the "
                                           "network. This option is about transparent compression-on-the-wire, not about "
                                           "compression-at-rest.\n\n")
     parser.add_argument(
         "--compression-program-opts", default="-1", metavar="STRING",
-        help="Space-separated options passed to the compression step. Default is '%(default)s'. "
+        help="Space-separated options passed to the compression step. Default is '%(default)s' (fast compression). "
              "All compressors accept numeric compression levels, e.g. `-2`.\n\n"
              "zstd and lz4 also accept `--threads=N` and `--fast=N`. "
-             "zstd and pzstd also accept `--ultra`. "
+             "zstd also accepts `--ultra`. "
              "lz4 also accepts `--best`. "
-             "pzstd and pigz also accept `-p<N>`. "
+             "pigz also accepts `-p<N>`. "
              "pigz and gzip also accept `--fast` and `--best`.\n\n")
     parser.add_argument(
         "--mbuffer-program", default="mbuffer", choices=["mbuffer", DISABLE_PRG],

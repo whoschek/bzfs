@@ -580,7 +580,7 @@ usage: bzfs [-h]
             [--r2r {off,pull,push}]
             [--bwlimit STRING]
             [--no-estimate-send-size]
-            [--compression-program {zstd,lz4,pzstd,pigz,gzip,-}]
+            [--compression-program {zstd,lz4,pigz,gzip,-}]
             [--compression-program-opts STRING]
             [--mbuffer-program {mbuffer,-}]
             [--mbuffer-program-opts STRING]
@@ -1789,7 +1789,7 @@ usage: bzfs [-h]
 
 <!-- -->
 
-<span id="--compression-program" class="man-option-title">**--compression-program** *{zstd,lz4,pzstd,pigz,gzip,-}*</span> <a href="#--compression-program" title="Permalink to --compression-program" aria-label="Permalink to --compression-program" class="man-option-permalink">&#x1F517;</a>
+<span id="--compression-program" class="man-option-title">**--compression-program** *{zstd,lz4,pigz,gzip,-}*</span> <a href="#--compression-program" title="Permalink to --compression-program" aria-label="Permalink to --compression-program" class="man-option-permalink">&#x1F517;</a>
 
 - The name of the 'zstd' executable (optional). Default is 'zstd'. Use '-' to disable the use of this program. The use is
   auto-disabled if data is transferred locally instead of via the network. This option is about transparent
@@ -1799,11 +1799,11 @@ usage: bzfs [-h]
 
 <span id="--compression-program-opts" class="man-option-title">**--compression-program-opts** *STRING*</span> <a href="#--compression-program-opts" title="Permalink to --compression-program-opts" aria-label="Permalink to --compression-program-opts" class="man-option-permalink">&#x1F517;</a>
 
-- Space-separated options passed to the compression step. Default is '-1'. All compressors accept numeric compression levels,
-  e.g. `-2`.
+- Space-separated options passed to the compression step. Default is '-1' (fast compression). All compressors accept numeric
+  compression levels, e.g. `-2`.
 
-  zstd and lz4 also accept `--threads=N` and `--fast=N`. zstd and pzstd also accept `--ultra`. lz4 also accepts `--best`.
-  pzstd and pigz also accept `-p<N>`. pigz and gzip also accept `--fast` and `--best`.
+  zstd and lz4 also accept `--threads=N` and `--fast=N`. zstd also accepts `--ultra`. lz4 also accepts `--best`. pigz also
+  accepts `-p<N>`. pigz and gzip also accept `--fast` and `--best`.
 
 <!-- -->
 

@@ -1090,7 +1090,6 @@ _HELPER_PROGRAM_OPTS: Final[Mapping[str, tuple[str, tuple[str, ...]]]] = {
     "mbuffer": ("m:W:", ()),
     "zstd": ("0123456789", ("threads=", "fast=", "ultra")),
     "lz4": ("0123456789", ("threads=", "fast=", "best")),
-    "pzstd": ("0123456789p:", ("ultra",)),
     "pigz": ("0123456789p:", ("fast", "best")),
     "gzip": ("0123456789", ("fast", "best")),
 }
