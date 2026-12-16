@@ -1,5 +1,38 @@
 # Changelog
 
+## [1.28.0] - Not yet released
+
+- [bzfs] feat: Enhance validation of [--pv-program-opts](https://github.com/whoschek/bzfs#--pv-program-opts) and
+  [--mbuffer-program-opts](https://github.com/whoschek/bzfs#--mbuffer-program-opts) and
+  [--compression-program-opts](https://github.com/whoschek/bzfs#--compression-program-opts). Switch them from
+  blacklisting to whitelisting supported options. This is a small yet breaking change as the format of these three CLI
+  options has now changed. The default behavior remains the same.
+- [bzfs] feat: [--compression-program](https://github.com/whoschek/bzfs#--compression-program): drop 'pzstd' from the
+  list of supported compressors. The pzstd maintainers have stated it is no longer under active development. There is
+  now native multi-threading support within zstd directly. Consider migrating to
+  `--compression-program=zstd --compression-program-opts='-1 --threads=0'`.
+- [bzfs] fix: Auto-disable `pv` when detecting a pv version that's known to hang. Disable pv if pv >= 1.9.0 and pv <=
+  1.10.5, as a workaround for this pv bug: https://codeberg.org/ivarch/pv/issues/189, and emit a corresponding warning
+  in the log. More recent pv releases already contain a fix for the issue. Consider updating your pv release
+  accordingly. For example, this currently affects Ubuntu-26.04 by default (but does not affect Ubuntu-24.04 or
+  RHEL-10/AlmaLinux-10 or RHEL-9/AlmaLinux-9 by default).
+- [bzfs] feat: Add
+  [--force-overwrite-snapshotless-dataset](https://github.com/whoschek/bzfs#--force-overwrite-snapshotless-dataset) CLI
+  option. This change improves safety by removing the zfs receive -F flag from full send/receives by default. It adds
+  '-F' back only when both of the following conditions are true at the same time: 1) the destination dataset already
+  exists yet has zero snapshots, and 2) the new --force-overwrite-snapshotless-dataset flag (or --force) is specified.
+
+  To retain the same behavior as before this change, add --force-overwrite-snapshotless-dataset to your existing CLI
+  commands.
+
+  Incremental send/receive continues to never use zfs receive -F, in the same way as before this change.
+
+  Note that the 'zfs allow' permission 'receive:append' rejects any use of the -F flag. Also see
+  https://openzfs.github.io/openzfs-docs/man/master/8/zfs-allow.8.html
+
+- [bzfs] chore: Harden argument handling.
+- [bzfs] test: Use a dedicated test key pair. Also switch from RSA to ECDSA keys.
+
 ## [1.27.0] - December 1, 2026
 
 This release hardens command-line validation and makes dataset selection and cleanup safer. Recursive operations skip
