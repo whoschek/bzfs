@@ -60,15 +60,9 @@ To understand the system's architecture and features, as necessary:
   criteria are satisfied, without asking the User again whether you should continue - the answer is always implicitly
   `continue`.
 
-# Step by Step Reasoning Workflow
+# Progress Tracking
 
-- Think systematically through what's been asked of you, break down the problem, work through it step by step, and
-  reason deeply before responding.
-- Begin responses with the most relevant information, then give context.
-- Continuously self-review: In each response, carefully analyze your own previous responses in light of new information,
-  and correct any errors or inconsistencies (without needing to be asked).
-- To track progress, maintain a task list where you list the status of prior tasks and action items, and planned actions
-  needed for the project (skip this for simple Q&A).
+- For multi-step tasks, maintain a task list tracking completed, current and remaining work.
 
 # How to Set up the Environment
 
@@ -107,7 +101,7 @@ To validate your changes, you MUST follow this exact sequence:
 2. **Activate the virtual environment:** Run `. .venv/bin/activate` to ensure the Python virtual environment is active
    so that all tools and pre-commit hooks run consistently.
 
-3. **Run Unit Tests:** Run `bzfs_test_mode=unit ./test.sh` to execute the unit test suite.
+3. **Run Unit Tests:** Run `bzfs_test_mode=unit ./test.sh` to execute the unit test suite (takes < 10 seconds).
    - Apply the [Command Verification Rules](#command-verification-rules).
    - If the exit code is non-zero, iteratively fix the source code and re-run until the exit code is `0` (unless a
      failure is intentionally expected by TDD design).
@@ -117,8 +111,8 @@ To validate your changes, you MUST follow this exact sequence:
    _Note:_ `pre-commit` only processes tracked files, even with `--all-files`.
 
 5. **Run Linters and Formatters:** Execute `pre-commit run --all-files` to run all hooks specified in
-   `.pre-commit-config.yaml` and configured in `pyproject.toml`, for example for linting with `ruff check`, formatting
-   with `ruff format`, and type checking with `mypy`.
+   `.pre-commit-config.yaml` and configured in `pyproject.toml` (takes ~3 seconds), for example for linting with
+   `ruff check`, formatting with `ruff format`, and type checking with `pyrefly` and `mypy`.
    - Apply the [Command Verification Rules](#command-verification-rules).
    - If the exit code is non-zero, iteratively fix all reported issues and re-run until the exit code is `0`.
 
@@ -129,11 +123,11 @@ To validate your changes, you MUST follow this exact sequence:
    ensure all checks still pass.
 
 8. **Integration tests:** If the User requests, run the broader test suites: Use `bzfs_test_mode=smoke` to run the
-   "smoke tests" or `bzfs_test_mode=functional` to run the "functional tests" or `bzfs_test_mode=''` to run all
-   integration tests. In any case, always invoke tests via `./test.sh` (NEVER via direct `python ...`) to ensure proper
-   setup and execution. Unlike the unit tests, the smoke tests, functional tests and other integration tests require
-   that the `zfs` CLI is installed, and ZFS admin permissions are available, so by default stick to unit tests
-   (`bzfs_test_mode=unit`) unless instructed otherwise.
+   "smoke tests" (takes ~30 seconds) or `bzfs_test_mode=functional` to run the "functional tests" (takes ~5 minutes) or
+   `bzfs_test_mode=''` to run all integration tests (takes ~30 minutes). In any case, always invoke tests via
+   `./test.sh` (NEVER via direct `python ...`) to ensure proper setup and execution. Unlike the unit tests, the smoke
+   tests, functional tests and other integration tests require that the `zfs` CLI is installed, and ZFS admin
+   permissions are available, so by default stick to unit tests (`bzfs_test_mode=unit`) unless instructed otherwise.
    - Apply the [Command Verification Rules](#command-verification-rules) when running these test commands.
 
 # Core Software Development Workflow
@@ -231,8 +225,8 @@ Before committing any changes, you MUST follow this exact sequence:
 ## How to Write Code
 
 - **docstrings:** For every module, class, public function, or public method you **add or semantically modify**, attach
-  a docstring ≤ 80 words that concisely explains **Purpose**, **Assumptions** and **Design Rationale** (why this
-  implementation was chosen).
+  a docstring (at most 80 words for new docstrings) that concisely explains **Purpose**, **Assumptions** and **Design
+  Rationale** (why this implementation was chosen).
 - **Do not add Historic Code Comments**: NEVER add code comments that describe how your change relates to the state
   before the change. For example, NEVER add code comments that mention what you added or deleted or changed, NEVER add
   'used to do X, now does Y'. Instead, formulate code comments such that they are useful to readers who care about the
@@ -290,15 +284,9 @@ Your goal is to improve quality with zero functional regressions.
 
 ## Structured Multi-Approach Analysis
 
-Use this for complex bugs, high-risk refactors, and ambiguous design choices. Before implementing, compare 2 to 5
-materially different approaches. For each approach, summarize the core idea, supporting evidence from the repo or
-failing behavior, key benefits and risks, validation strategy, and impact on `bzfs` safety invariants such as
-idempotence, resumability, snapshot/GUID correctness, CLI compatibility, and partial-failure recovery. You have plenty
-of time; go slow and make sure everything is correct.
-
-Then select one approach and briefly explain why it is the best fit. Keep the analysis concise and evidence-based:
-provide a decision record with the assumptions, tradeoffs, evidence, and conclusion needed for review. If one approach
-is clearly forced by the code, tests, or user request, state that and proceed without artificial alternatives.
+For complex bugs, high-risk refactors or ambiguous design choices, compare 2 to 5 materially different approaches before
+implementing. Record the deciding evidence, tradeoffs, safety implications and validation strategy. If one approach is
+clearly forced by the code, tests, or user request, state that and proceed without artificial alternatives.
 
 Use subagents aka the `spawn_agent` tool (or parallel investigation) when the delegated questions are concrete, bounded,
 self-contained, can run in parallel, and are useful enough to justify the coordination cost. Do not hand off the next
