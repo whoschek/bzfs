@@ -1009,11 +1009,28 @@ class TestAsyncCallWithRetries(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(0, events[1].retry.count)
 
     async def test_call_with_retries_async_on_exhaustion_reraises_cause(self) -> None:
-        async def fn(_retry: Retry) -> None:
-            raise RetryableError("fail") from ValueError("boom")
+        """Preserve the caller's active exception across suspension and propagate the final attempt's cause."""
+        caller_error = KeyError()
+        timeout = TimeoutError("timed out")
+        causes = [ConnectionError("disconnected"), timeout]
 
-        with self.assertRaises(ValueError):
-            await call_with_retries_async(fn, policy=RetryPolicy.no_retries(), log=None)
+        async def fn(retry: Retry) -> None:
+            await asyncio.sleep(0)
+            self.assertIs(caller_error, sys.exc_info()[1])
+            raise RetryableError("fail") from causes[retry.count]
+
+        try:
+            raise caller_error
+        except KeyError:
+            caught: TimeoutError | None = None  # assertRaises strips the traceback.
+            try:
+                await call_with_retries_async(fn, RetryPolicy(max_retries=1, max_sleep_secs=0))
+            except TimeoutError as exc:
+                caught = exc
+            self.assertIs(caller_error, sys.exc_info()[1])
+        self.assertIs(timeout, caught)
+        self.assertIsNone(timeout.__context__)
+        self.assertIsNotNone(timeout.__traceback__)
 
     async def test_call_with_retries_async_awaits_async_on_exhaustion(self) -> None:
         """Ensures async on_exhaustion() can return a fallback value."""
@@ -1026,6 +1043,7 @@ class TestAsyncCallWithRetries(unittest.IsolatedAsyncioTestCase):
 
         async def on_exhaustion(outcome: AttemptOutcome) -> str:
             await asyncio.sleep(0)
+            self.assertIs(outcome.result, sys.exc_info()[1])
             outcomes.append(outcome)
             return "fallback"
 

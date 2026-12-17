@@ -31,6 +31,9 @@ from collections.abc import (
     Callable,
     Generator,
 )
+from dataclasses import (
+    dataclass,
+)
 from logging import (
     Logger,
 )
@@ -67,6 +70,7 @@ from bzfs_main.util.retry import (
     giveup_if_backoff_exceeds_deadline,
     multi_after_attempt,
     no_giveup,
+    on_exhaustion_raise,
     raise_retryable_error_from,
 )
 
@@ -265,6 +269,13 @@ class TestRetryTiming(unittest.TestCase):
 
 
 #############################################################################
+@dataclass(frozen=True)
+class _FrozenTimeoutError(Exception):
+    """An exception that is a frozen dataclass."""
+
+    status: int
+
+
 class TestCallWithRetries(unittest.TestCase):
     def test_retry_policy_repr(self) -> None:
         retry_policy = RetryPolicy(
@@ -617,6 +628,163 @@ class TestCallWithRetries(unittest.TestCase):
         self.assertEqual(0, err.outcome.retry.count)
         self.assertEqual(1234, err.outcome.elapsed_nanos)
 
+    def test_on_exhaustion_delegated_reraise_preserves_context(self) -> None:
+        """A fresh cause's ``__context__`` must not change even when the caller is handling another exception."""
+        for original_context in [None, OSError("ooops")]:
+            with self.subTest(original_context=original_context):
+                cause = TimeoutError()
+                if original_context is not None:
+                    cause.__context__ = original_context
+                self.assertIs(original_context, cause.__context__)
+
+                def _fn(_retry: Retry, cause: Exception = cause) -> None:
+                    raise RetryableError() from cause
+
+                try:
+                    raise KeyError()
+                except KeyError:
+                    caught: Exception | None = None  # use plain try/except because assertRaises() would strip the traceback
+                    try:
+                        call_with_retries(_fn, RetryPolicy.no_retries(), on_exhaustion=lambda out: on_exhaustion_raise(out))
+                    except TimeoutError as exc:
+                        caught = exc
+                self.assertIs(cause, caught)
+                self.assertIs(original_context, cause.__context__)
+                self.assertFalse(cause.__suppress_context__)
+                self.assertIsNotNone(cause.__traceback__)
+                frames: traceback.StackSummary = traceback.extract_tb(cause.__traceback__)
+                self.assertEqual(_fn.__name__, frames[-1].name)
+
+    def test_on_exhaustion_preserves_implicit_context(self) -> None:
+        """The re-raised ``TimeoutError`` must retain the nested ``KeyError`` as its implicit context."""
+        for raise_from_none in [False, True]:
+            with self.subTest(raise_from_none=raise_from_none):
+                self._test_on_exhaustion_preserves_implicit_context(raise_from_none)
+
+    def _test_on_exhaustion_preserves_implicit_context(self, raise_from_none: bool) -> None:
+        key_error = KeyError()
+        timeout = TimeoutError()
+        self.assertIsNone(timeout.__context__)
+        self.assertIsNone(key_error.__traceback__)
+        self.assertIsNone(timeout.__traceback__)
+
+        def _validate_state() -> None:
+            self.assertIsNone(key_error.__cause__)
+            self.assertIsNone(key_error.__context__)
+            self.assertFalse(key_error.__suppress_context__)
+            self.assertIsNotNone(key_error.__traceback__)
+
+            self.assertIsNone(timeout.__cause__)
+            self.assertIs(key_error, timeout.__context__)
+            self.assertIs(raise_from_none, timeout.__suppress_context__)
+            self.assertIsNotNone(timeout.__traceback__)
+
+            frames: traceback.StackSummary = traceback.extract_tb(timeout.__traceback__)
+            self.assertEqual([_fn.__name__, _raise_timeout.__name__], [frame.name for frame in frames[-2:]])
+
+        def _raise_timeout() -> None:
+            if raise_from_none:
+                raise timeout from None
+            else:
+                raise timeout
+
+        def _fn(_retry: Retry) -> None:
+            try:
+                raise key_error
+            except KeyError:
+                try:
+                    _raise_timeout()
+                except TimeoutError as exc:
+                    self.assertIs(timeout, exc)
+                    _validate_state()
+                    raise RetryableError() from exc
+
+        caught: Exception | None = None  # use plain try/except because assertRaises() would strip the traceback
+        try:
+            call_with_retries(_fn, RetryPolicy.no_retries())
+        except TimeoutError as exc:
+            caught = exc
+        self.assertIs(timeout, caught)
+        _validate_state()
+
+    def test_on_exhaustion_reraises_frozen_exception(self) -> None:
+        """Restoring exception context must succeed with a frozen exception without discarding its explicit cause
+        or traceback."""
+        key_error = KeyError()
+        timeout = _FrozenTimeoutError(504)
+
+        def _validate_state() -> None:
+            self.assertIsNone(key_error.__cause__)
+            self.assertIsNone(key_error.__context__)
+            self.assertFalse(key_error.__suppress_context__)
+            self.assertIsNone(key_error.__traceback__)
+
+            self.assertIs(key_error, timeout.__cause__)
+            self.assertIsNone(timeout.__context__)
+
+            # Python automatically sets __suppress_context__ = True when ``raise <X> from <Y>`` is executed
+            self.assertTrue(timeout.__suppress_context__)
+
+            self.assertIsNotNone(timeout.__traceback__)
+
+            frames: traceback.StackSummary = traceback.extract_tb(timeout.__traceback__)
+            self.assertEqual([_fn.__name__, _raise_timeout.__name__], [frame.name for frame in frames[-2:]])
+
+        def _raise_timeout() -> None:
+            raise timeout from key_error
+
+        def _fn(_retry: Retry) -> None:
+            try:
+                _raise_timeout()
+            except _FrozenTimeoutError as exc:
+                self.assertIs(timeout, exc)
+                _validate_state()
+                raise RetryableError() from exc
+
+        caught: Exception | None = None  # use plain try/except because assertRaises() would strip the traceback
+        try:
+            call_with_retries(_fn, RetryPolicy.no_retries())
+        except Exception as exc:
+            caught = exc
+        self.assertIs(timeout, caught)
+        _validate_state()
+
+    def test_on_exhaustion_borrows_traceback_for_frozen_exception(self) -> None:
+        """A frozen exception with no traceback inherits the final attempt's call path as traceback without chaining
+        ``RetryableError``."""
+        timeout = _FrozenTimeoutError(504)
+        max_retries = 2
+        attempts: int = 0
+
+        def _validate_state() -> None:
+            self.assertIsNone(timeout.__cause__)
+            self.assertIsNone(timeout.__context__)
+            self.assertFalse(timeout.__suppress_context__)
+
+        def _raise_retryable_timeout() -> None:
+            raise RetryableError() from timeout
+
+        def _fn(retry: Retry) -> None:
+            _validate_state()
+            self.assertIsNone(timeout.__traceback__)
+            nonlocal attempts
+            attempts += 1
+            if retry.count < max_retries:
+                raise RetryableError() from ConnectionError("disconnected")
+            _raise_retryable_timeout()
+
+        caught: Exception | None = None  # use plain try/except because assertRaises() would strip the traceback
+        try:
+            call_with_retries(_fn, RetryPolicy(max_retries=max_retries, max_sleep_secs=0))
+        except Exception as exc:
+            caught = exc
+        self.assertIs(timeout, caught)
+        self.assertEqual(max_retries + 1, attempts)
+        _validate_state()
+        self.assertIsNotNone(timeout.__traceback__)
+        frames: traceback.StackSummary = traceback.extract_tb(timeout.__traceback__)
+        self.assertEqual([_fn.__name__, _raise_retryable_timeout.__name__], [frame.name for frame in frames[-2:]])
+
     def test_call_with_retries_on_exhaustion_returns_fallback_and_overrides_reraise(self) -> None:
         """Ensures on_exhaustion() can return a fallback value instead of raising on exhaustion."""
         retry_policy = RetryPolicy(
@@ -634,6 +802,7 @@ class TestCallWithRetries(unittest.TestCase):
         def on_exhaustion(outcome: AttemptOutcome) -> str:
             self.assertTrue(outcome.is_exhausted)
             self.assertIsInstance(outcome.result, RetryableError)
+            self.assertIs(outcome.result, sys.exc_info()[1])
             events.append("on_exhaustion")
             return "fallback"
 

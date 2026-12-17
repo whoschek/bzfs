@@ -36,7 +36,8 @@ Usage:
 - By default on exhaustion, call_with_retries* either re-raises the last underlying ``RetryableError.__cause__``, or raises
   ``RetryError`` (wrapping the last ``RetryableError``), like so:
   - if ``RetryPolicy.reraise`` is True and the last ``RetryableError.__cause__`` is not None, re-raise the last
-    ``RetryableError.__cause__`` with its original traceback.
+    ``RetryableError.__cause__`` with its original context and traceback. If the cause has no traceback, use the
+    traceback of the last ``RetryableError``.
   - Otherwise, raise ``RetryError`` (wrapping the last ``RetryableError``, preserving its ``__cause__`` chain).
   - The default is ``RetryPolicy.reraise=True``.
 
@@ -269,7 +270,24 @@ def on_exhaustion_raise(outcome: AttemptOutcome) -> NoReturn:
     policy: RetryPolicy = outcome.retry.policy
     cause: BaseException | None = retryable_error.__cause__
     if policy.reraise and cause is not None:
-        raise cause.with_traceback(cause.__traceback__)
+        if cause.__traceback__ is None:
+            # If the cause has no traceback, improve human readable diagnostics by including the traceback of the last
+            # ``RetryableError``. This helps operators see the function that failed in cases like
+            # ``raise RetryableError() from RuntimeError(msg)`` as there the ``RuntimeError`` hasn't been raised yet
+            # and therefore has no traceback.
+            cause.with_traceback(retryable_error.__traceback__)  # approx cause.__traceback__ = retryable_error.__traceback__
+
+        # A simple ``raise cause`` here would overwrite ``cause.__context__`` with the active ``RetryableError``, thus
+        # inserting ``RetryableError`` into the exception chain and potentially hiding earlier failures in the traceback.
+        # Instead, the caller should see the original value of ``cause.__context__``.
+        # Our solution here retains the ``cause.__context__`` as-is.
+        # The trick is to restore the original ``cause.__context__`` in ``finally``, after ``raise`` overwrites it but before
+        # the caller sees it.
+        original_context: BaseException | None = cause.__context__
+        try:
+            raise cause  # also prepends the current frame to the existing ``cause.__traceback__``
+        finally:
+            object.__setattr__(cause, "__context__", original_context)  # also works for frozen dataclass exceptions
     else:
         raise RetryError(outcome=outcome) from retryable_error
 
@@ -332,7 +350,8 @@ def call_with_retries(
     By default on exhaustion, call_with_retries() either re-raises the last underlying ``RetryableError.__cause__``, or raises
     ``RetryError`` (wrapping the last ``RetryableError``), like so:
     - if ``RetryPolicy.reraise`` is True and the last ``RetryableError.__cause__`` is not None, re-raise the last
-      ``RetryableError.__cause__`` with its original traceback.
+      ``RetryableError.__cause__`` with its original context and traceback. If the cause has no traceback, use the
+      traceback of the last ``RetryableError``.
     - Otherwise, raise ``RetryError`` (wrapping the last ``RetryableError``, preserving its ``__cause__`` chain).
     - The default is ``RetryPolicy.reraise=True``.
 
