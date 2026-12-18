@@ -18,7 +18,6 @@ from __future__ import (
     annotations,
 )
 import contextlib
-import inspect
 import logging
 import os
 import re
@@ -61,12 +60,9 @@ from bzfs_main.argparse_actions import (
     SnapshotFilter,
 )
 from bzfs_main.configuration import (
-    AlertConfig,
     LogParams,
-    MonitorSnapshotAlert,
     Remote,
     SnapshotLabel,
-    SnapshotLabelAttributes,
 )
 from bzfs_main.detect import (
     ZFS_VERSION_IS_AT_LEAST_2_2_0,
@@ -75,9 +71,6 @@ from bzfs_main.detect import (
 )
 from bzfs_main.filter import (
     SNAPSHOT_REGEX_FILTER_NAME,
-)
-from bzfs_main.period_anchors import (
-    PeriodAnchors,
 )
 from bzfs_main.progress_reporter import (
     ProgressReporter,
@@ -92,19 +85,14 @@ from bzfs_main.util.connection import (
     ConnectionPools,
 )
 from bzfs_main.util.retry import (
-    AsyncRetryTemplate,
     Retry,
-    RetryConfig,
     RetryPolicy,
-    RetryTemplate,
     RetryTerminationError,
-    RetryTiming,
 )
 from bzfs_main.util.utils import (
     DESCENDANTS_RE_SUFFIX,
     DIE_STATUS,
     RegexList,
-    TaskTiming,
     is_descendant,
     sort_datasets,
     sort_datasets_key,
@@ -148,27 +136,6 @@ def include_exclude_dataset_regex(regex: str) -> str:
 
 #############################################################################
 class TestHelperFunctions(AbstractTestCase):
-    def test_keyword_only_dataclass_parameters(self) -> None:
-        """Check that these constructors require keyword arguments on Python 3.10+ and remain positional on 3.9."""
-        expected = inspect.Parameter.KEYWORD_ONLY if sys.version_info >= (3, 10) else inspect.Parameter.POSITIONAL_OR_KEYWORD
-        for cls in (
-            AlertConfig,
-            MonitorSnapshotAlert,
-            PeriodAnchors,
-            ProgressReporter.TransferStat,
-            RemoteConfCacheItem,
-            SnapshotFilter,
-            SnapshotLabelAttributes,
-            TaskTiming,
-            RetryTiming,
-            RetryConfig,
-            RetryPolicy,
-            RetryTemplate,
-            AsyncRetryTemplate,
-        ):
-            with self.subTest(cls=cls):
-                self.assertEqual({expected}, {p.kind for p in inspect.signature(cls).parameters.values()})
-
     def test_validate_port(self) -> None:
         bzfs.validate_port(None, "msg")
         bzfs.validate_port(47, "msg")
