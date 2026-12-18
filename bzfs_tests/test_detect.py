@@ -126,7 +126,12 @@ class TestRemoteConfCache(AbstractTestCase):
         p.dst.ssh_user_host = "host2"
         job.params.available_programs["local"] = {"ssh": ""}
         pools = ConnectionPools(remote=p.src, capacities={SHARED: 1, DEDICATED: 1})
-        item = RemoteConfCacheItem(pools, {"os": "Linux", "ssh": ""}, {"tank": {"feat": "on"}}, time.monotonic_ns())
+        item = RemoteConfCacheItem(
+            connection_pools=pools,
+            available_programs={"os": "Linux", "ssh": ""},
+            zpool_features={"tank": {"feat": "on"}},
+            timestamp_nanos=time.monotonic_ns(),
+        )
         job.remote_conf_cache[p.src.cache_key()] = item
         job.remote_conf_cache[p.dst.cache_key()] = item
         with (
@@ -153,7 +158,12 @@ class TestRemoteConfCache(AbstractTestCase):
         job.params.available_programs["local"] = {"ssh": ""}
         pools = ConnectionPools(remote=p.src, capacities={SHARED: 1, DEDICATED: 1})
         expired_ts = time.monotonic_ns() - p.remote_conf_cache_ttl_nanos - 1
-        item = RemoteConfCacheItem(pools, {"os": "Linux"}, {"tank": {"feat": "on"}}, expired_ts)
+        item = RemoteConfCacheItem(
+            connection_pools=pools,
+            available_programs={"os": "Linux"},
+            zpool_features={"tank": {"feat": "on"}},
+            timestamp_nanos=expired_ts,
+        )
         job.remote_conf_cache[p.src.cache_key()] = item
         job.remote_conf_cache[p.dst.cache_key()] = item
         # Create thread-safe wrappers around mocks so concurrent calls are counted reliably
@@ -205,7 +215,12 @@ class TestRemoteConfCache(AbstractTestCase):
         p.dst.pool = "pool-a"
         p.available_programs["local"] = {"ssh": ""}
         src_pools = ConnectionPools(remote=p.src, capacities={SHARED: 1, DEDICATED: 1})
-        job.remote_conf_cache[p.src.cache_key()] = RemoteConfCacheItem(src_pools, {}, {p.src.pool: {}}, time.monotonic_ns())
+        job.remote_conf_cache[p.src.cache_key()] = RemoteConfCacheItem(
+            connection_pools=src_pools,
+            available_programs={},
+            zpool_features={p.src.pool: {}},
+            timestamp_nanos=time.monotonic_ns(),
+        )
         pool_guids: dict[str, str] = {"pool-a": "1229782938247303441", "pool-b": "2459565876494606882"}
         queried_pools: list[str] = []
 
@@ -262,7 +277,9 @@ class TestDetectionConnectionCleanup(AbstractTestCase):
             remote.basis_root_dataset = "tank/data"
             remote.ssh_socket_dir = tmpdir.name
         dst_pools = ConnectionPools(p.dst, capacities={SHARED: 1, DEDICATED: 1})
-        self.job.remote_conf_cache[p.dst.cache_key()] = RemoteConfCacheItem(dst_pools, {}, {p.dst.pool: {}})
+        self.job.remote_conf_cache[p.dst.cache_key()] = RemoteConfCacheItem(
+            connection_pools=dst_pools, available_programs={}, zpool_features={p.dst.pool: {}}
+        )
         self.pools: list[ConnectionPools] = [dst_pools]
         self.leases: dict[str, ConnectionLease] = {}
         self.error: BaseException | None = None

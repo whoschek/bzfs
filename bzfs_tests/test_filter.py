@@ -270,7 +270,7 @@ class TestHelperFunctions(CommonTest):
         job.is_test_mode = True
         job.params = self.make_params(args=args, log=log)
         regexes = (compile_regexes([]), compile_regexes(["keep"]))
-        job.params.snapshot_filters = [[SnapshotFilter(SNAPSHOT_REGEX_FILTER_NAME, None, regexes)]]
+        job.params.snapshot_filters = [[SnapshotFilter(name=SNAPSHOT_REGEX_FILTER_NAME, timerange=None, options=regexes)]]
         snapshots = ["0\tds@keep", "0\tds@other"]
         with patch("bzfs_main.filter._filter_snapshots_by_regex", return_value=[snapshots[0]]) as mock_f:
             result = filter_snapshots(job, snapshots)
@@ -768,7 +768,9 @@ class TestFilterSnapshotsWithBookmarks(CommonTest):
         correctly filtered."""
         # A filter that should match only the 'keep_this_one' snapshot.
         regexes = (compile_regexes([]), compile_regexes([".*keep_this_one"]))
-        self.job.params.snapshot_filters = [[SnapshotFilter(SNAPSHOT_REGEX_FILTER_NAME, None, regexes)]]
+        self.job.params.snapshot_filters = [
+            [SnapshotFilter(name=SNAPSHOT_REGEX_FILTER_NAME, timerange=None, options=regexes)]
+        ]
 
         result = filter_snapshots(self.job, self.basis_snapshots, filter_bookmarks=False)
 
@@ -786,7 +788,9 @@ class TestFilterSnapshotsWithBookmarks(CommonTest):
         """Verify filter_bookmarks=True: regex filters apply to both bookmarks and snapshots."""
         # Filter for items containing 'daily'.
         regexes = (compile_regexes([]), compile_regexes([".*daily.*"]))
-        self.job.params.snapshot_filters = [[SnapshotFilter(SNAPSHOT_REGEX_FILTER_NAME, None, regexes)]]
+        self.job.params.snapshot_filters = [
+            [SnapshotFilter(name=SNAPSHOT_REGEX_FILTER_NAME, timerange=None, options=regexes)]
+        ]
 
         result = filter_snapshots(self.job, self.basis_snapshots, filter_bookmarks=True)
 
@@ -801,7 +805,9 @@ class TestFilterSnapshotsWithBookmarks(CommonTest):
         """Verify filter_bookmarks=True: time filters apply to both bookmarks and snapshots."""
         # Filter for everything on or after 2024-01-03.
         timerange = (unixtime_fromisoformat("2024-01-03"), UNIX_TIME_INFINITY_SECS)
-        self.job.params.snapshot_filters = [[SnapshotFilter("include_snapshot_times", timerange, None)]]
+        self.job.params.snapshot_filters = [
+            [SnapshotFilter(name="include_snapshot_times", timerange=timerange, options=None)]
+        ]
 
         result = filter_snapshots(self.job, self.basis_snapshots, filter_bookmarks=True)
 
@@ -818,7 +824,9 @@ class TestFilterSnapshotsWithBookmarks(CommonTest):
         # Rank filter for the latest 2 snapshots. Time range includes everything.
         ranks = [(("latest", 0, False), ("latest", 2, False))]
         timerange = (0, UNIX_TIME_INFINITY_SECS)
-        self.job.params.snapshot_filters = [[SnapshotFilter("include_snapshot_times_and_ranks", timerange, ranks)]]
+        self.job.params.snapshot_filters = [
+            [SnapshotFilter(name="include_snapshot_times_and_ranks", timerange=timerange, options=ranks)]
+        ]
 
         result = filter_snapshots(self.job, self.basis_snapshots, filter_bookmarks=True)
 
@@ -837,7 +845,9 @@ class TestFilterSnapshotsWithBookmarks(CommonTest):
         """Verify interaction with all_except=True when filtering bookmarks."""
         # This filter selects daily snapshots and bookmarks to be RETAINED.
         regexes = (compile_regexes([]), compile_regexes([".*daily.*"]))
-        self.job.params.snapshot_filters = [[SnapshotFilter(SNAPSHOT_REGEX_FILTER_NAME, None, regexes)]]
+        self.job.params.snapshot_filters = [
+            [SnapshotFilter(name=SNAPSHOT_REGEX_FILTER_NAME, timerange=None, options=regexes)]
+        ]
 
         # `all_except=True` inverts the selection, so we get everything EXCEPT the daily items.
         result = filter_snapshots(self.job, self.basis_snapshots, all_except=True, filter_bookmarks=True)

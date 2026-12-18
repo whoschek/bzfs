@@ -1752,7 +1752,9 @@ class TestReplication(AbstractTestCase):
 
         exclude_regexes = compile_regexes(["h.*"])  # exclude hourlies
         include_regexes = compile_regexes([".*"])  # include everything else
-        p.snapshot_filters = [[SnapshotFilter(SNAPSHOT_REGEX_FILTER_NAME, None, (exclude_regexes, include_regexes))]]
+        p.snapshot_filters = [
+            [SnapshotFilter(name=SNAPSHOT_REGEX_FILTER_NAME, timerange=None, options=(exclude_regexes, include_regexes))]
+        ]
         job = _make_job()
         job.params = p
 

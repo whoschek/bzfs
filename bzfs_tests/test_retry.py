@@ -48,6 +48,7 @@ if sys.version_info >= (3, 11):
     )
 
 from bzfs_main.util.retry import (
+    _THREAD_LOCAL_RNG,
     INFINITY_MAX_RETRIES,
     NO_CALL_CONTEXT,
     NO_LOGGER,
@@ -1760,9 +1761,7 @@ class TestCallWithRetries(unittest.TestCase):
 
     def test_thread_local_rng_is_cached_after_first_initialization(self) -> None:
         """Ensures _thread_local_rng caches its RNG so random.Random() is not called again in the same thread."""
-        import bzfs_main.util.retry
-
-        threadlocal = bzfs_main.util.retry._THREAD_LOCAL_RNG
+        threadlocal = _THREAD_LOCAL_RNG
         original_rng = threadlocal.rng
         threadlocal.rng = None
         try:

@@ -37,6 +37,10 @@ from typing import (
     final,
 )
 
+from bzfs_main.util.utils import (
+    KW_ONLY,
+)
+
 # constants:
 METADATA_YEAR: Final = {"min": 1, "max": 9999, "help": None}
 METADATA_MONTH: Final = {"min": 1, "max": 12, "help": "The month within a year"}
@@ -49,7 +53,7 @@ METADATA_MILLISECOND: Final = {"min": 0, "max": 999, "help": "The millisecond wi
 METADATA_MICROSECOND: Final = {"min": 0, "max": 999, "help": "The microsecond within a millisecond"}
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, **KW_ONLY)
 @final
 class PeriodAnchors:
     """Anchor offsets used to round datetimes up to periodic boundaries; Immutable."""

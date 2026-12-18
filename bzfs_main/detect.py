@@ -43,6 +43,7 @@ from bzfs_main.util.connection import (
     ConnectionPools,
 )
 from bzfs_main.util.utils import (
+    KW_ONLY,
     LOG_TRACE,
     POSIX_END_OF_OPTIONS,
     PROG_NAME,
@@ -74,7 +75,7 @@ ZFS_VERSION_IS_AT_LEAST_2_2_0: Final[str] = "zfs>=2.2.0"
 
 
 #############################################################################
-@dataclass(frozen=True)
+@dataclass(frozen=True, **KW_ONLY)
 @final
 class RemoteConfCacheItem:
     """Caches detected programs, zpool features and connection pools, per remote."""
@@ -151,7 +152,9 @@ def detect_available_programs(job: Job) -> None:
                 r.params.available_programs[loc] = available_programs
                 r.params.zpool_features[loc][r.pool] = zpool_features
                 job.remote_conf_cache[remote_conf_cache_key] = RemoteConfCacheItem(
-                    connection_pools, available_programs, r.params.zpool_features[loc]
+                    connection_pools=connection_pools,
+                    available_programs=available_programs,
+                    zpool_features=r.params.zpool_features[loc],
                 )
         if r.use_zfs_delegation and zpool_features.get("delegation") == "off":
             die(

@@ -180,6 +180,9 @@ from bzfs_main.util.utils import (
 # constants:
 INFINITY_MAX_RETRIES: Final[int] = 2**90 - 1  # a number that's essentially infinity for all practical retry purposes
 
+# keyword-only flag in dataclass definitions keeps constructor calls readable and independent of parameter order
+_KW_ONLY: Final[Mapping[str, bool]] = {"kw_only": True} if sys.version_info >= (3, 10) else {}
+
 
 #############################################################################
 def full_jitter_backoff_strategy(context: BackoffContext) -> tuple[int, int]:
@@ -868,7 +871,7 @@ class RetryTerminationError(InterruptedError):
     """Termination signal raised when retry loop exits before starting the next attempt."""
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, **_KW_ONLY)
 @final
 class RetryTiming:
     """Customizable callbacks for reading the current monotonic time, sleeping and optional async termination; immutable."""
@@ -958,7 +961,7 @@ def _format_pair(first: object, second: object) -> str:
     return f"[{first}/{second}]"
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, **_KW_ONLY)
 @final
 class RetryConfig:
     """Configures logging for call_with_retries(); all defaults work out of the box; immutable."""
@@ -982,7 +985,7 @@ class RetryConfig:
 
 
 #############################################################################
-@dataclass(frozen=True)
+@dataclass(frozen=True, **_KW_ONLY)
 @final
 class RetryPolicy:
     """Configuration of maximum retries, sleep bounds, elapsed-time budget, logging, etc for call_with_retries(); immutable.
@@ -1111,7 +1114,7 @@ NO_CALL_CONTEXT: Final[object] = object()
 _R = TypeVar("_R")
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, **_KW_ONLY)
 @final
 class RetryTemplate(Generic[_T]):
     """Convenience class that aggregates all knobs for call_with_retries(); and is itself callable too; immutable."""
@@ -1204,7 +1207,7 @@ class RetryTemplate(Generic[_T]):
 
 
 #############################################################################
-@dataclass(frozen=True)
+@dataclass(frozen=True, **_KW_ONLY)
 @final
 class AsyncRetryTemplate(Generic[_T]):
     """Async version of ``RetryTemplate`` with the same semantics except it awaits ``fn``, awaitable ``before_attempt`` /

@@ -96,6 +96,7 @@ from bzfs_main.util.retry import (
     RetryableError,
 )
 from bzfs_main.util.utils import (
+    KW_ONLY,
     LOG_TRACE,
     POSIX_END_OF_OPTIONS,
     SHELL_CHARS_AND_SLASH,
@@ -221,13 +222,13 @@ def create_simple_miniremote(
 ) -> MiniRemote:
     """Factory that returns a simple implementation of the MiniRemote interface."""
 
-    @dataclass(frozen=True)  # aka immutable
+    @dataclass(frozen=True, **KW_ONLY)  # aka immutable
     @final
     class SimpleMiniParams:
         log: logging.Logger
         ssh_program: str
 
-    @dataclass(frozen=True)  # aka immutable
+    @dataclass(frozen=True, **KW_ONLY)  # aka immutable
     @final
     class SimpleMiniRemote:
         params: MiniParams
@@ -332,7 +333,7 @@ def create_simple_minijob(
 ) -> MiniJob:
     """Factory that returns a simple implementation of the MiniJob interface."""
 
-    @dataclass(frozen=True)  # aka immutable
+    @dataclass(frozen=True, **KW_ONLY)  # aka immutable
     @final
     class SimpleMiniJob:
         timeout_nanos: int | None  # timestamp aka instant in time

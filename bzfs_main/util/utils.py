@@ -123,6 +123,9 @@ UMASK: Final[int] = (~DIR_PERMISSIONS) & 0o777  # so intermediate dirs created b
 UNIX_DOMAIN_SOCKET_PATH_MAX_LENGTH: Final[int] = 107 if platform.system() == "Linux" else 103  # see Google for 'sun_path'
 POSIX_END_OF_OPTIONS: Final[str] = "--"  # CLI args following -- are treated as operands, even if they begin with a hyphen
 
+# keyword-only flag in dataclass definitions keeps constructor calls readable and independent of parameter order
+KW_ONLY: Final[Mapping[str, bool]] = {"kw_only": True} if sys.version_info >= (3, 10) else {}
+
 RegexList = tuple[tuple[re.Pattern[str], bool, str], ...]  # Type alias including full untruncated pattern
 
 
@@ -846,7 +849,7 @@ def sleep_nanos(delay_nanos: int) -> None:
 
 
 #############################################################################
-@dataclass(frozen=True)
+@dataclass(frozen=True, **KW_ONLY)
 @final
 class TaskTiming:
     """Customizable callbacks for reading the current monotonic time, sleeping and optional async termination; immutable."""

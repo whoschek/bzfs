@@ -200,9 +200,9 @@ class TestNewSnapshotFilterGroupAction(AbstractTestCase):
             snapshot_filters_var=[
                 [
                     argparse_actions.SnapshotFilter(
-                        SNAPSHOT_REGEX_FILTER_NAME,
-                        None,
-                        ["dummy"],
+                        name=SNAPSHOT_REGEX_FILTER_NAME,
+                        timerange=None,
+                        options=["dummy"],
                     )
                 ]
             ]

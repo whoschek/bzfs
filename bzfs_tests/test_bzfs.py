@@ -18,6 +18,7 @@ from __future__ import (
     annotations,
 )
 import contextlib
+import inspect
 import logging
 import os
 import re
@@ -60,9 +61,12 @@ from bzfs_main.argparse_actions import (
     SnapshotFilter,
 )
 from bzfs_main.configuration import (
+    AlertConfig,
     LogParams,
+    MonitorSnapshotAlert,
     Remote,
     SnapshotLabel,
+    SnapshotLabelAttributes,
 )
 from bzfs_main.detect import (
     ZFS_VERSION_IS_AT_LEAST_2_2_0,
@@ -71,6 +75,9 @@ from bzfs_main.detect import (
 )
 from bzfs_main.filter import (
     SNAPSHOT_REGEX_FILTER_NAME,
+)
+from bzfs_main.period_anchors import (
+    PeriodAnchors,
 )
 from bzfs_main.progress_reporter import (
     ProgressReporter,
@@ -85,14 +92,19 @@ from bzfs_main.util.connection import (
     ConnectionPools,
 )
 from bzfs_main.util.retry import (
+    AsyncRetryTemplate,
     Retry,
+    RetryConfig,
     RetryPolicy,
+    RetryTemplate,
     RetryTerminationError,
+    RetryTiming,
 )
 from bzfs_main.util.utils import (
     DESCENDANTS_RE_SUFFIX,
     DIE_STATUS,
     RegexList,
+    TaskTiming,
     is_descendant,
     sort_datasets,
     sort_datasets_key,
@@ -136,6 +148,27 @@ def include_exclude_dataset_regex(regex: str) -> str:
 
 #############################################################################
 class TestHelperFunctions(AbstractTestCase):
+    def test_keyword_only_dataclass_parameters(self) -> None:
+        """Check that these constructors require keyword arguments on Python 3.10+ and remain positional on 3.9."""
+        expected = inspect.Parameter.KEYWORD_ONLY if sys.version_info >= (3, 10) else inspect.Parameter.POSITIONAL_OR_KEYWORD
+        for cls in (
+            AlertConfig,
+            MonitorSnapshotAlert,
+            PeriodAnchors,
+            ProgressReporter.TransferStat,
+            RemoteConfCacheItem,
+            SnapshotFilter,
+            SnapshotLabelAttributes,
+            TaskTiming,
+            RetryTiming,
+            RetryConfig,
+            RetryPolicy,
+            RetryTemplate,
+            AsyncRetryTemplate,
+        ):
+            with self.subTest(cls=cls):
+                self.assertEqual({expected}, {p.kind for p in inspect.signature(cls).parameters.values()})
+
     def test_validate_port(self) -> None:
         bzfs.validate_port(None, "msg")
         bzfs.validate_port(47, "msg")
@@ -739,7 +772,8 @@ class TestAdditionalHelpers(AbstractTestCase):
     def test_job_shutdown_calls_pool_shutdown(self) -> None:
         job = bzfs.Job()
         mock_pool = MagicMock()
-        job.remote_conf_cache = {("src", "host", None, None): RemoteConfCacheItem(mock_pool, {}, {})}
+        item = RemoteConfCacheItem(connection_pools=mock_pool, available_programs={}, zpool_features={})
+        job.remote_conf_cache = {("src", "host", None, None): item}
         job.shutdown()
         mock_pool.shutdown.assert_called_once()
 
@@ -1407,7 +1441,7 @@ class TestJobMethods(AbstractTestCase):
         """Snapshot regex filters are compiled into pattern tuples."""
         job = self.make_job(["src", "dst"])
         job.params.snapshot_filters = [
-            [SnapshotFilter(SNAPSHOT_REGEX_FILTER_NAME, None, (["^foo$"], ["bar"]))],
+            [SnapshotFilter(name=SNAPSHOT_REGEX_FILTER_NAME, timerange=None, options=(["^foo$"], ["bar"]))],
         ]
         job.validate_once()
         filt = job.params.snapshot_filters[0][0]
@@ -1419,7 +1453,7 @@ class TestJobMethods(AbstractTestCase):
         """Empty include list defaults to a match-all regex."""
         job = self.make_job(["src", "dst"])
         job.params.snapshot_filters = [
-            [SnapshotFilter(SNAPSHOT_REGEX_FILTER_NAME, None, (["baz"], []))],
+            [SnapshotFilter(name=SNAPSHOT_REGEX_FILTER_NAME, timerange=None, options=(["baz"], []))],
         ]
         job.validate_once()
         regex_filter = job.params.snapshot_filters[0][0]
@@ -1429,7 +1463,7 @@ class TestJobMethods(AbstractTestCase):
     def test_validate_once_ignores_non_regex_snapshot_filter(self) -> None:
         """Non-regex snapshot filters remain untouched."""
         job = self.make_job(["src", "dst"])
-        job.params.snapshot_filters = [[SnapshotFilter("include_snapshot_times", None, ["opt"])]]
+        job.params.snapshot_filters = [[SnapshotFilter(name="include_snapshot_times", timerange=None, options=["opt"])]]
         job.validate_once()
         self.assertEqual(["opt"], job.params.snapshot_filters[0][0].options)
 

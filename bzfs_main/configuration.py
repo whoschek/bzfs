@@ -87,6 +87,7 @@ from bzfs_main.util.retry import (
 from bzfs_main.util.utils import (
     DIR_PERMISSIONS,
     FILE_PERMISSIONS,
+    KW_ONLY,
     POSIX_END_OF_OPTIONS,
     PROG_NAME,
     SHELL_CHARS,
@@ -774,7 +775,7 @@ class SnapshotLabel(NamedTuple):
 WRITTEN_THRESHOLD: Final[str] = "written_threshold"
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, **KW_ONLY)
 @final
 class SnapshotLabelAttributes:
     """Configuration parameters for a SnapshotLabel, with shared attribute names excluded from dataclass fields."""
@@ -907,7 +908,7 @@ class CreateSrcSnapshotConfig:
 
 
 #############################################################################
-@dataclass(frozen=True)
+@dataclass(frozen=True, **KW_ONLY)
 @final
 class AlertConfig:
     """Thresholds controlling when alerts fire for snapshot age."""
@@ -918,7 +919,7 @@ class AlertConfig:
 
 
 #############################################################################
-@dataclass(frozen=True)
+@dataclass(frozen=True, **KW_ONLY)
 @final
 class MonitorSnapshotAlert:
     """Alert configuration for a single monitored snapshot label."""
@@ -998,7 +999,9 @@ class MonitorSnapshotsConfig:
                             warning_millis = UNIX_TIME_INFINITY_SECS if warning_millis <= 0 else warning_millis
                             critical_millis = UNIX_TIME_INFINITY_SECS if critical_millis <= 0 else critical_millis
                             capitalized_alert_type = cast(Literal["Latest", "Oldest"], sys.intern(alert_type.capitalize()))
-                            alert_config = AlertConfig(capitalized_alert_type, warning_millis, critical_millis)
+                            alert_config = AlertConfig(
+                                kind=capitalized_alert_type, warning_millis=warning_millis, critical_millis=critical_millis
+                            )
                             if alert_type == "latest":
                                 if not self.no_latest_check:
                                     alert_latest = alert_config
@@ -1007,7 +1010,11 @@ class MonitorSnapshotsConfig:
                                 if not self.no_oldest_check:
                                     alert_oldest = alert_config
                     if alert_latest is not None or alert_oldest is not None:
-                        alerts.append(MonitorSnapshotAlert(label, alert_latest, alert_oldest, oldest_skip_holds))
+                        alerts.append(
+                            MonitorSnapshotAlert(
+                                label=label, latest=alert_latest, oldest=alert_oldest, oldest_skip_holds=oldest_skip_holds
+                            )
+                        )
 
         def alert_sort_key(alert: MonitorSnapshotAlert) -> tuple[int, SnapshotLabel]:
             duration_amount, duration_unit = xperiods.suffix_to_duration1(alert.label.suffix)

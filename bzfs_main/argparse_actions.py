@@ -51,6 +51,7 @@ from bzfs_main.util.check_range import (
     CheckRange,
 )
 from bzfs_main.util.utils import (
+    KW_ONLY,
     SHELL_CHARS,
     UNIX_TIME_INFINITY_SECS,
     YEAR_WITH_FOUR_DIGITS_REGEX,
@@ -69,7 +70,7 @@ from bzfs_main.util.utils import (
 
 
 #############################################################################
-@dataclass(order=True)
+@dataclass(order=True, **KW_ONLY)
 @final
 class SnapshotFilter:
     """Represents a snapshot filter with matching options and time range."""
@@ -77,7 +78,7 @@ class SnapshotFilter:
     name: str
     timerange: UnixTimeRange  # defined in bzfs_main.filter
     options: list[RankRange] | list[str] | tuple[list[str], list[str]] | tuple[RegexList, RegexList] | None = field(
-        compare=False, default=None
+        compare=False
     )
 
 
@@ -93,10 +94,10 @@ def _add_time_and_rank_snapshot_filter(
 ) -> None:
     """Creates and adds a SnapshotFilter using timerange and rank ranges."""
     if timerange is None or len(rankranges) == 0 or any(rankrange[0] == rankrange[1] for rankrange in rankranges):
-        _add_snapshot_filter(args, SnapshotFilter("include_snapshot_times", timerange, None))
+        _add_snapshot_filter(args, SnapshotFilter(name="include_snapshot_times", timerange=timerange, options=None))
     else:
         assert timerange is not None
-        _add_snapshot_filter(args, SnapshotFilter(dst, timerange, rankranges))
+        _add_snapshot_filter(args, SnapshotFilter(name=dst, timerange=timerange, options=rankranges))
 
 
 def has_timerange_filter(snapshot_filters: Iterable[Iterable[SnapshotFilter]]) -> bool:
@@ -179,11 +180,13 @@ def _merge_adjacent_snapshot_regexes(snapshot_filters: list[SnapshotFilter]) -> 
                 i -= 1
             else:
                 name_j: str = next(iter(SNAPSHOT_REGEX_FILTER_NAMES.difference({name})))
-                filter_j = SnapshotFilter(name_j, None, [])
+                filter_j = SnapshotFilter(name=name_j, timerange=None, options=[])
             sorted_filters: list[SnapshotFilter] = sorted([filter_i, filter_j])
             exclude_regexes = cast(list[str], sorted_filters[0].options)
             include_regexes = cast(list[str], sorted_filters[1].options)
-            snapshot_filters[i] = SnapshotFilter(SNAPSHOT_REGEX_FILTER_NAME, None, (exclude_regexes, include_regexes))
+            snapshot_filters[i] = SnapshotFilter(
+                name=SNAPSHOT_REGEX_FILTER_NAME, timerange=None, options=(exclude_regexes, include_regexes)
+            )
         i -= 1
 
 
@@ -394,7 +397,7 @@ class FileOrLiteralAction(argparse.Action):
         current_values += extra_values
         setattr(namespace, self.dest, current_values)
         if self.dest in SNAPSHOT_REGEX_FILTER_NAMES:
-            _add_snapshot_filter(namespace, SnapshotFilter(self.dest, None, extra_values))
+            _add_snapshot_filter(namespace, SnapshotFilter(name=self.dest, timerange=None, options=extra_values))
 
 
 #############################################################################

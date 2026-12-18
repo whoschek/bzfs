@@ -61,6 +61,7 @@ from bzfs_main.util.parallel_iterator import (
 from bzfs_main.util.utils import (
     DIR_PERMISSIONS,
     FILE_PERMISSIONS,
+    KW_ONLY,
     POSIX_END_OF_OPTIONS,
     HashedInterner,
     binary_search,
@@ -189,7 +190,7 @@ def run_compare_snapshot_lists(job: Job, src_datasets: list[str], dst_datasets: 
 
         entries = sorted(entries, key=_snapshot_sort_key)
 
-        @dataclass
+        @dataclass(**KW_ONLY)
         @final
         class SnapshotStats:
             snapshot_count: int = 0

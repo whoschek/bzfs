@@ -61,6 +61,7 @@ from typing import (
 
 from bzfs_main.util.utils import (
     FILE_PERMISSIONS,
+    KW_ONLY,
     LOG_STDOUT,
     CustomArgumentParser,
     InterruptibleSleep,
@@ -194,7 +195,7 @@ class ProgressReporter:
                 self._exception = e  # will be reraised in stop()
                 log.exception("%s", "ProgressReporter:")
 
-    @dataclass
+    @dataclass(**KW_ONLY)
     @final
     class TransferStat:
         """Tracks per-file transfer state and ETA."""

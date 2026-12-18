@@ -3339,7 +3339,7 @@ class TestSnapshotCache(AbstractTestCase):
         alerts_a = [
             MonitorSnapshotAlert(
                 label=lbl,
-                latest=AlertConfig("Latest", warning_millis=3600_000, critical_millis=7200_000),
+                latest=AlertConfig(kind="Latest", warning_millis=3600_000, critical_millis=7200_000),
                 oldest=None,
                 oldest_skip_holds=False,
             )
@@ -3347,7 +3347,7 @@ class TestSnapshotCache(AbstractTestCase):
         alerts_b = [
             MonitorSnapshotAlert(
                 label=lbl,
-                latest=AlertConfig("Latest", warning_millis=2 * 3600_000, critical_millis=3 * 3600_000),
+                latest=AlertConfig(kind="Latest", warning_millis=2 * 3600_000, critical_millis=3 * 3600_000),
                 oldest=None,
                 oldest_skip_holds=False,
             )
