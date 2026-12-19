@@ -53,6 +53,7 @@ from bzfs_main.util.retry import (
     Retry,
     RetryableError,
     RetryPolicy,
+    RetryTerminationError,
     RetryTiming,
     after_attempt_log_failure,
     call_with_retries,
@@ -484,14 +485,21 @@ class RetryIntegrationExamples(unittest.TestCase):
             return None
 
         def rate_limited(
-            limiter: limits.strategies.RateLimiter, limit: limits.RateLimitItem, *identifiers: str
+            limiter: limits.strategies.MovingWindowRateLimiter, limit: limits.RateLimitItem, *identifiers: str
         ) -> Callable[[Retry], int]:
 
             def _before_attempt(retry: Retry) -> int:
-                if limiter.test(limit, *identifiers) and limiter.hit(limit, *identifiers):
-                    return 0  # local limiter grants one send token
-                window = limiter.get_window_stats(limit, *identifiers)
-                return max(0, int(1_000_000_000 * (window.reset_time - time.time())))
+                timing: RetryTiming = retry.policy.timing
+                while True:
+                    if timing.is_terminated(retry):
+                        raise RetryableError(display_msg="terminated before attempt") from RetryTerminationError()
+                    if limiter.hit(limit, *identifiers):
+                        return 0
+                    window = limiter.get_window_stats(limit, *identifiers)
+                    if window.remaining > 0:
+                        continue  # capacity became available between hit() and get_window_stats()
+                    delay_nanos = int(1_000_000_000 * (window.reset_time - time.time()))
+                    timing.sleep(max(1_000_000, delay_nanos), retry)  # avoid spinning
 
             return _before_attempt
 
