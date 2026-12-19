@@ -47,7 +47,7 @@ Advanced Configuration:
 - Use ``RetryPolicy.config: RetryConfig`` to control logging settings.
 - Set ``log=None`` to disable logging, or customize ``info_loglevel`` / ``warning_loglevel`` for structured logs.
 - Supply a ``giveup(AttemptOutcome)`` callback to stop retrying based on domain-specific logic (for example, decisions based
-  on time budget/quota or the previous N most recent AttemptOutcome objects, via AttemptOutcome.retry.previous_outcomes).
+  on time budget/quota).
 - Use the ``any_giveup[_async]()`` / ``all_giveup[_async]()`` helper to consult more than one callback handler in
   ``giveup(AttemptOutcome)``.
 - Supply an ``on_exhaustion(AttemptOutcome)`` callback to customize behavior when giving up; it may raise an error or return
@@ -69,9 +69,8 @@ Expert Configuration:
 - Supply a ``before_attempt(Retry)`` callback for optional rate limiting or other forms of internal backpressure.
 - Supply a ``on_retryable_error(AttemptOutcome)`` callback, e.g. to count failures (RetryableError) caught by the retry loop.
 - Set ``RetryPolicy.max_previous_outcomes > 0`` to pass the N most recent AttemptOutcome objects to callbacks (default is 0).
-- If ``RetryPolicy.max_previous_outcomes > 0``, you can use ``RetryableError(..., attachment=...)`` to carry domain-specific
-  state from a failed attempt to the next attempt via ``retry.previous_outcomes``. This pattern helps if attempt N+1 is a
-  function of attempt N or all prior attempts (e.g., switching endpoints or resuming from an offset).
+- Use a fresh Python closure per call_with_retries() invocation to carry domain-specific state between attempts, e.g., when
+  switching endpoints or resuming from an offset.
 - Use ``[Async]RetryTemplate`` as a bag-of-knobs configuration template for functions that shall be retried in similar ways.
 - Or package up all knobs plus a ``fn(retry: Retry)`` function into a self-contained auto-retrying higher-level function by
   constructing a ``[Async]RetryTemplate`` object (which is a ``Callable`` function itself).
@@ -656,12 +655,7 @@ class RetryableError(Exception):
         display_msg: object = None,  # for logging
         retry_immediately_once: bool = False,  # retry once immediately without backoff?
         category: object = None,  # optional classification e.g. "CONCURRENCY", "SERVER_ISSUE", "THROTTLING", "TRANSIENT" ...
-        attachment: object = None,  # optional domain specific info passed to next attempt via Retry.previous_outcomes if
-        # RetryPolicy.max_previous_outcomes > 0. This helps when retrying is not just 'try again later', but
-        # 'try again differently based on what just happened'.
-        # Examples: switching network endpoints, adjusting per-attempt timeouts, capping retries by error-class, resuming
-        # with a token/offset, maintaining failure history for this invocation of call_with_retries().
-        # Example: 'cap retries to 3 for ECONNREFUSED but 12 for ETIMEDOUT' via attachment=collections.Counter
+        attachment: object = None,  # optional domain specific info
     ) -> None:
         super().__init__(*exc_args)
         self.display_msg: object = display_msg
