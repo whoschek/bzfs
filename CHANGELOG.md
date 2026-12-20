@@ -32,6 +32,7 @@
 
 - [bzfs] chore: Harden argument handling.
 - [bzfs] test: Use a dedicated test key pair. Also switch from RSA to ECDSA keys.
+- [bzfs] Also run nightly CI tests on FreeBSD-15.2.
 
 ## [1.27.0] - December 1, 2026
 

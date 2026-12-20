@@ -48,12 +48,12 @@ on:
           - test_almalinux_10_zfs_2_3
           - test_almalinux_9_zfs_2_2
           - test_almalinux_9_zfs_2_2_hpnssh
-          - test_freebsd_15_1
+          - test_freebsd_15_2
           - test_freebsd_14_5
           - none
         default: "test_ubuntu_24_04_fast"
       job_names:
-        description: "Names of jobs to run, e.g. 'test_ubuntu_24_04,test_almalinux_10_zfs_2_3,test_freebsd_15_1'"
+        description: "Names of jobs to run, e.g. 'test_ubuntu_24_04,test_almalinux_10_zfs_2_3,test_freebsd_15_2'"
         type: string
         default: ""
       bzfs_test_mode:
@@ -267,7 +267,7 @@ jobs:
           ./test.sh
           echo "bzfs-testrun-success"
 
-  test_ubuntu_24_04_hpnssh: # currently uses zfs-2.4.4
+  test_ubuntu_24_04_hpnssh: # currently uses zfs-2.4.5
     needs: create_iteration_test_matrix
     if: github.event_name == 'pull_request' || github.event.schedule == '5 8 * * *' || inputs.is_external_call || github.event.inputs.run_all_jobs == 'true' || github.event.inputs.job_name == 'test_ubuntu_24_04_hpnssh' || contains(github.event.inputs.job_names, 'test_ubuntu_24_04_hpnssh')
     runs-on: ubuntu-24.04
@@ -323,7 +323,7 @@ jobs:
         if: ${{ github.event.inputs.num_runs == '1' || github.event.inputs.num_runs == '' }}
         uses: $/.github/actions/coverage-upload
 
-  test_ubuntu_24_04_zfs_2_4: # currently uses zfs-2.4.4
+  test_ubuntu_24_04_zfs_2_4: # currently uses zfs-2.4.5
     needs: create_iteration_test_matrix
     if: github.event_name == 'pull_request' || github.event.schedule == '5 8 * * *' || inputs.is_external_call || github.event.inputs.run_all_jobs == 'true' || github.event.inputs.job_name == 'test_ubuntu_24_04_zfs_2_4' || contains(github.event.inputs.job_names, 'test_ubuntu_24_04_zfs_2_4')
     runs-on: ubuntu-24.04
@@ -516,7 +516,7 @@ jobs:
         if: ${{ github.event.inputs.num_runs == '1' || github.event.inputs.num_runs == '' }}
         uses: $/.github/actions/coverage-upload
 
-  test_almalinux_10_zfs_2_4_hpnssh: # currently uses almalinux-10.3, zfs-2.4.4, python-3.12
+  test_almalinux_10_zfs_2_4_hpnssh: # currently uses almalinux-10.3, zfs-2.4.5, python-3.12
     needs: create_iteration_test_matrix
     if: github.event_name == 'pull_request' || github.event.schedule == '5 8 * * *' || inputs.is_external_call || github.event.inputs.run_all_jobs == 'true' || github.event.inputs.job_name == 'test_almalinux_10_zfs_2_4_hpnssh' || contains(github.event.inputs.job_names, 'test_almalinux_10_zfs_2_4_hpnssh')
     runs-on: ubuntu-24.04
@@ -608,9 +608,9 @@ jobs:
         if: ${{ github.event.inputs.num_runs == '1' || github.event.inputs.num_runs == '' }}
         uses: $/.github/actions/coverage-upload
 
-  test_freebsd_15_1: # currently uses zfs-2.4.2
+  test_freebsd_15_2: # currently uses zfs-2.4.4
     needs: create_iteration_test_matrix
-    if: github.event_name == 'pull_request' || github.event.schedule == '5 8 * * *' || inputs.is_external_call || github.event.inputs.run_all_jobs == 'true' || github.event.inputs.job_name == 'test_freebsd_15_1' || contains(github.event.inputs.job_names, 'test_freebsd_15_1')
+    if: github.event_name == 'pull_request' || github.event.schedule == '5 8 * * *' || inputs.is_external_call || github.event.inputs.run_all_jobs == 'true' || github.event.inputs.job_name == 'test_freebsd_15_2' || contains(github.event.inputs.job_names, 'test_freebsd_15_2')
     runs-on: ubuntu-24.04
     strategy:
       matrix:
@@ -623,9 +623,9 @@ jobs:
           persist-credentials: false
       - name: Run tests for iteration ${{ matrix.iteration }} of ${{ env.NUM_RUNS }}
         id: test
-        uses: &vmactions_freebsd_vm vmactions/freebsd-vm@c46abacb49f09938ca4e1702d15d836285d694cc # aka v1.5.9; see https://github.com/vmactions/freebsd-vm
+        uses: &vmactions_freebsd_vm vmactions/freebsd-vm@ce0e1b31d546d0c27ad43c9ec18f10bca2487915 # aka v1.6.1; see https://github.com/vmactions/freebsd-vm
         with:
-          release: "15.1"
+          release: "15.2"
           envs: "bzfs_test_mode bzfs_test_no_run_quietly"
           run: |
             ./.github-workflow-scripts/test_freebsd_14_1.sh
@@ -674,7 +674,7 @@ jobs:
       - test_almalinux_10_zfs_2_3
       - test_almalinux_9_zfs_2_2
       - test_almalinux_9_zfs_2_2_hpnssh
-      - test_freebsd_15_1
+      - test_freebsd_15_2
       - test_freebsd_14_5
     steps:
       - uses: *actions_checkout
@@ -743,8 +743,8 @@ jobs:
       - name: Download coverage artifact
         uses: *actions_download_artifact
         with:
-          name: coverage-test_freebsd_15_1
-          path: coverage-test_freebsd_15_1
+          name: coverage-test_freebsd_15_2
+          path: coverage-test_freebsd_15_2
       - name: Download coverage artifact
         uses: *actions_download_artifact
         with:
