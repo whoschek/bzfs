@@ -279,7 +279,7 @@ force_grid_wrap = 1  # ruff does not have this option, which is why we still use
                      # See https://github.com/astral-sh/ruff/issues/2601
 
 [tool.mypy]
-python_version = "3.9"
+python_version = "3.10"
 strict = true
 disallow_any_generics = false
 disallow_untyped_defs = true
@@ -315,7 +315,7 @@ disable_error_code = [  # toggles to exclude overly strict `mypy` checks in deve
 ]
 
 [tool.pyrefly]
-python-version = "3.9"
+python-version = "3.10"
 #project-includes = ["bzfs_*/**"]
 project-excludes = ["lab/**", "_tmp/**"]
 preset = "strict"                      # see https://pyrefly.org/en/docs/configuration/#preset-strict

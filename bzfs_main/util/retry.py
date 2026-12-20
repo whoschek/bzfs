@@ -177,6 +177,13 @@ from bzfs_main.util.utils import (
     human_readable_duration,
 )
 
+if sys.version_info >= (3, 10):
+    from typing import (
+        ParamSpec,
+    )
+else:
+    ParamSpec = TypeVar
+
 # constants:
 INFINITY_MAX_RETRIES: Final[int] = 2**90 - 1  # a number that's essentially infinity for all practical retry purposes
 
@@ -1111,6 +1118,7 @@ NO_LOGGER.propagate = False
 
 NO_CALL_CONTEXT: Final[object] = object()
 
+_P = ParamSpec("_P")
 _R = TypeVar("_R")
 
 
@@ -1189,7 +1197,7 @@ class RetryTemplate(Generic[_T]):
             call_context=None if ctx is NO_CALL_CONTEXT else self.call_context if ctx is None else ctx,
         )
 
-    def wraps(self, fn: Callable[..., _R]) -> Callable[..., _R]:
+    def wraps(self, fn: Callable[_P, _R]) -> Callable[_P, _R]:
         """Returns a wrapper function that forwards all arguments to ``fn`` and retries it using this template; thread-safe.
 
         Example Usage:
@@ -1200,7 +1208,7 @@ class RetryTemplate(Generic[_T]):
         """
 
         @functools.wraps(fn)
-        def wrapped(*args: Any, **kwargs: Any) -> _R:
+        def wrapped(*args: _P.args, **kwargs: _P.kwargs) -> _R:
             return self.call_with_retries(fn=lambda _retry: fn(*args, **kwargs))
 
         return wrapped
@@ -1287,7 +1295,7 @@ class AsyncRetryTemplate(Generic[_T]):
             call_context=None if ctx is NO_CALL_CONTEXT else self.call_context if ctx is None else ctx,
         )
 
-    def wraps(self, fn: Callable[..., Awaitable[_R]]) -> Callable[..., Coroutine[Any, Any, _R]]:
+    def wraps(self, fn: Callable[_P, Awaitable[_R]]) -> Callable[_P, Coroutine[Any, Any, _R]]:
         """Returns a wrapper function that forwards all arguments to ``fn`` and retries it using this template; thread-safe.
 
         Example Usage:
@@ -1298,7 +1306,7 @@ class AsyncRetryTemplate(Generic[_T]):
         """
 
         @functools.wraps(fn)
-        async def wrapped_async(*args: Any, **kwargs: Any) -> _R:
+        async def wrapped_async(*args: _P.args, **kwargs: _P.kwargs) -> _R:
             return await self.call_with_retries(fn=lambda _retry: fn(*args, **kwargs))
 
         return wrapped_async

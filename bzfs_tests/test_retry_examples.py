@@ -51,6 +51,7 @@ from unittest.mock import (
 )
 
 from bzfs_main.util.retry import (
+    _P,
     AttemptOutcome,
     BackoffContext,
     BackoffStrategy,
@@ -1184,23 +1185,23 @@ _R = TypeVar("_R")
 
 
 @final
-class Wrap(Generic[_R]):
+class Wrap(Generic[_P, _R]):
     """Convenience utilities that wrap a callback function while preserving its static return type. Each method returns
     a callable that can itself be wrapped further as needed. Function arguments are forwarded unchanged."""
 
-    def __init__(self, fn: Callable[..., _R]) -> None:
-        self._fn: Final[Callable[..., _R]] = fn
+    def __init__(self, fn: Callable[_P, _R]) -> None:
+        self._fn: Final[Callable[_P, _R]] = fn
 
     def when(
         self,
-        predicate: Callable[..., bool],
+        predicate: Callable[_P, bool],
         *,
         fallback: _R,
-    ) -> Callable[..., _R]:
+    ) -> Callable[_P, _R]:
         """Returns a wrapper function that, if ``predicate`` returns True, calls ``self.fn`` and returns its corresponding
         result, or else the given fallback value."""
 
-        def _wrapper(*args: Any, **kwargs: Any) -> _R:
+        def _wrapper(*args: _P.args, **kwargs: _P.kwargs) -> _R:
             if predicate(*args, **kwargs):
                 return self._fn(*args, **kwargs)
             return fallback
@@ -1213,7 +1214,7 @@ class Wrap(Generic[_R]):
         exceptions: Iterable[type[BaseException]] = (Exception,),
         log: logging.Logger | None = None,
         fallback: _R,
-    ) -> Callable[..., _R]:
+    ) -> Callable[_P, _R]:
         """Returns a wrapper function that calls ``self.fn`` and returns its corresponding result, or the given fallback
         value if one of the given exceptions is caught.
 
@@ -1221,7 +1222,7 @@ class Wrap(Generic[_R]):
         where multiple complex independent handlers are involved."""
         exceptions = tuple(exceptions)
 
-        def _wrapper(*args: Any, **kwargs: Any) -> _R:
+        def _wrapper(*args: _P.args, **kwargs: _P.kwargs) -> _R:
             try:
                 return self._fn(*args, **kwargs)
             except exceptions:
@@ -1236,27 +1237,27 @@ class Wrap(Generic[_R]):
 
 
 @final
-class AsyncWrap(Generic[_R]):
+class AsyncWrap(Generic[_P, _R]):
     """Async version of class Wrap."""
 
     @overload
-    def __init__(self, fn: Callable[..., Awaitable[_R]]) -> None: ...
+    def __init__(self, fn: Callable[_P, Awaitable[_R]]) -> None: ...
 
     @overload
-    def __init__(self, fn: Callable[..., _R | Awaitable[_R]]) -> None: ...
+    def __init__(self, fn: Callable[_P, _R | Awaitable[_R]]) -> None: ...
 
-    def __init__(self, fn: Callable[..., _R | Awaitable[_R]]) -> None:
+    def __init__(self, fn: Callable[_P, _R | Awaitable[_R]]) -> None:
         self._fn: Final = fn
 
     def when(
         self,
-        predicate: Callable[..., bool | Awaitable[bool]],
+        predicate: Callable[_P, bool | Awaitable[bool]],
         *,
         fallback: _R,
-    ) -> Callable[..., Awaitable[_R]]:
+    ) -> Callable[_P, Awaitable[_R]]:
         """Async version of when()."""
 
-        async def _wrapper(*args: Any, **kwargs: Any) -> _R:
+        async def _wrapper(*args: _P.args, **kwargs: _P.kwargs) -> _R:
             if await _await_result(predicate(*args, **kwargs)):
                 return await _await_result(self._fn(*args, **kwargs))
             return fallback
@@ -1269,11 +1270,11 @@ class AsyncWrap(Generic[_R]):
         exceptions: Iterable[type[BaseException]] = (Exception,),
         log: logging.Logger | None = None,
         fallback: _R,
-    ) -> Callable[..., Awaitable[_R]]:
+    ) -> Callable[_P, Awaitable[_R]]:
         """Async version of ignore_exceptions()."""
         exceptions = tuple(exceptions)
 
-        async def _wrapper(*args: Any, **kwargs: Any) -> _R:
+        async def _wrapper(*args: _P.args, **kwargs: _P.kwargs) -> _R:
             try:
                 return await _await_result(self._fn(*args, **kwargs))
             except exceptions:
