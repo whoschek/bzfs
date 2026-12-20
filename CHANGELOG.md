@@ -2,6 +2,11 @@
 
 ## [1.28.0] - Not yet released
 
+- [bzfs] feat: For more consistency,
+  [--zfs-recv-o-include-regex](https://github.com/whoschek/bzfs#--zfs-recv-o-include-regex) now selects no ZFS
+  properties by default. To retain the same behavior as before this change, add the following to your existing CLI
+  commands:
+  `--zfs-recv-o-include-regex 'aclinherit|aclmode|acltype|atime|checksum|compression|copies|logbias|primarycache|recordsize|redundant_metadata|relatime|secondarycache|snapdir|sync|xattr'`
 - [bzfs] feat: Enhance validation of [--pv-program-opts](https://github.com/whoschek/bzfs#--pv-program-opts) and
   [--mbuffer-program-opts](https://github.com/whoschek/bzfs#--mbuffer-program-opts) and
   [--compression-program-opts](https://github.com/whoschek/bzfs#--compression-program-opts). Switch them from

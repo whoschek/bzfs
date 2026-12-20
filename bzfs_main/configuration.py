@@ -61,8 +61,6 @@ from bzfs_main.argparse_cli import (
     LOG_DIR_DEFAULT,
     PV_PROGRAM_OPTS_DEFAULT,
     ZFS_RECV_GROUPS,
-    ZFS_RECV_O,
-    ZFS_RECV_O_INCLUDE_REGEX_DEFAULT,
     __version__,
 )
 from bzfs_main.detect import (
@@ -724,11 +722,7 @@ class CopyPropertiesConfig:
         sources: str = p.validate_arg_str(getattr(args, f"{grup}_sources"))
         self.sources: Final[str] = ",".join(sorted([s.strip() for s in sources.strip().split(",")]))  # canonicalize
         self.targets: Final[str] = p.validate_arg_str(getattr(args, f"{grup}_targets"))
-        include_regexes: list[str] | None = getattr(args, f"{grup}_include_regex")
-        assert ZFS_RECV_O in ZFS_RECV_GROUPS
-        if include_regexes is None:
-            include_regexes = [ZFS_RECV_O_INCLUDE_REGEX_DEFAULT] if grup == ZFS_RECV_O else []
-        self.include_regexes: Final[RegexList] = compile_regexes(include_regexes)
+        self.include_regexes: Final[RegexList] = compile_regexes(getattr(args, f"{grup}_include_regex") or [])
         self.exclude_regexes: Final[RegexList] = compile_regexes(getattr(args, f"{grup}_exclude_regex"))
 
     def __repr__(self) -> str:

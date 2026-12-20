@@ -302,7 +302,7 @@ extra_args += [f"--log-dir={os.path.join(home_dir, 'bzfs-job-logs', 'bzfs-logs-'
 # extra_args += ["--zfs-recv-program-opts="]  # run 'zfs receive' without options
 # extra_args += ["--preserve-properties", "mountpoint", "overlay", "sharenfs", "sharesmb", "exec", "setuid", "devices",
 #                "encryption", "keyformat", "keylocation", "volsize"]
-# extra_args += [  # this is already the default anyway
+# extra_args += [  # Copy these locally set properties on full receives.
 #     "--zfs-recv-o-include-regex",
 #     "aclinherit",  # see https://openzfs.github.io/openzfs-docs/man/master/7/zfsprops.7.html
 #     "aclmode",

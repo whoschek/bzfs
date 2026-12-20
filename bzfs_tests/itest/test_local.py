@@ -924,7 +924,13 @@ class LocalTestCase(IntegrationTestCase):
         self.setup_basic(volume=volume)
         for i in range(3):
             with stop_on_failure_subtest(i=i):
-                self.run_bzfs(ibase.SRC_ROOT_DATASET, ibase.DST_ROOT_DATASET, "--recursive", dry_run=(i == 0))
+                self.run_bzfs(
+                    ibase.SRC_ROOT_DATASET,
+                    ibase.DST_ROOT_DATASET,
+                    "--recursive",
+                    "--zfs-recv-o-include-regex=compression",
+                    dry_run=(i == 0),
+                )
                 if i == 0:
                     self.assert_snapshots(ibase.DST_ROOT_DATASET, 0)
                     self.assertFalse(dataset_exists(ibase.DST_ROOT_DATASET + "/foo"))
@@ -1537,7 +1543,7 @@ class LocalTestCase(IntegrationTestCase):
                     for src_dataset in src_datasets
                 ]
                 opts = [elem for pair in zip(src_datasets, dst_datasets) for elem in pair]
-                self.run_bzfs(*opts, dry_run=(i == 0))
+                self.run_bzfs(*opts, "--zfs-recv-o-include-regex=compression", dry_run=(i == 0))
                 if i == 0:
                     self.assert_snapshots(ibase.DST_ROOT_DATASET, 0)
                     self.assertFalse(dataset_exists(ibase.DST_ROOT_DATASET + "/foo"))
@@ -2121,11 +2127,10 @@ class LocalTestCase(IntegrationTestCase):
                 new_recordsize = 8 * 1024
                 assert old_recordsize != new_recordsize
                 zfs_set([ibase.SRC_ROOT_DATASET + "/foo"], {"recordsize": str(new_recordsize)})
-                preserve = ["recordsize", "volblocksize"] if i > 0 else []
+                preserve = ["--zfs-recv-o-include-regex", "recordsize", "volblocksize"] if i > 0 else []
                 self.run_bzfs(
                     ibase.SRC_ROOT_DATASET + "/foo",
                     ibase.DST_ROOT_DATASET + "/foo",
-                    "--zfs-recv-o-include-regex",
                     *preserve,
                     "--zfs-send-program-opts=",
                 )

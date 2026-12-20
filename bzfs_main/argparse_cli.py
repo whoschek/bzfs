@@ -65,7 +65,7 @@ WRITTEN_THRESHOLD: Final[str] = "written_threshold"
 ZFS_RECV_O: Final[str] = "zfs_recv_o"
 ZFS_RECV_X: Final[str] = "zfs_recv_x"
 ZFS_RECV_GROUPS: Final[dict[str, str]] = {ZFS_RECV_O: "-o", ZFS_RECV_X: "-x", "zfs_set": ""}
-ZFS_RECV_O_INCLUDE_REGEX_DEFAULT: Final[str] = "|".join(
+_ZFS_RECV_O_REGEX_EXAMPLE: Final[str] = "|".join(
     [
         "aclinherit",
         "aclmode",
@@ -1553,11 +1553,6 @@ $ {PROG_NAME} tank1/foo/bar tank2/boo/bar --dryrun --recursive --force --delete-
                    "properties to copy - https://openzfs.github.io/openzfs-docs/man/master/8/zfs-get.8.html. P.S: Note "
                    "that the existing 'zfs send --props' option does not filter and that --props only reads properties "
                    f"from the 'local,received' ZFS property sources (https://github.com/openzfs/zfs/issues/13024).\n\n"))
-        if option_name == ZFS_RECV_O:
-            group_include_regex_default_help: str = f"The default regex is '{ZFS_RECV_O_INCLUDE_REGEX_DEFAULT}'."
-        else:
-            group_include_regex_default_help = ("The default is to include no properties, thus by default no extra "
-                                                f"{flag} option is appended. ")
         argument_group.add_argument(
             f"--{grup}-include-regex", action=FileOrLiteralAction, default=None, const=[], nargs="*", metavar="REGEX",
             help=h(f"Take the output properties of --{grup}-sources (see above) and filter them such that we only "
@@ -1566,14 +1561,16 @@ $ {PROG_NAME} tank1/foo/bar tank2/boo/bar --dryrun --recursive --force --delete-
                    f"takes precedence over include. Append each retained property to the list of {flag} options in "
                    "--zfs-recv-program-opt(s), unless another '-o' or '-x' option with the same name already exists "
                    "therein. In other words, --zfs-recv-program-opt(s) takes precedence.\n\n"
-                   f"Zero or more regexes can be specified. Specify zero regexes to append no extra {flag} option. "
+                   "Specify zero or more regexes. With zero regexes (the default), no properties are selected "
+                   f"and no extra {flag} options are appended. "
                    "A leading `!` character indicates logical negation, i.e. the regex matches if the regex with the "
                    "leading `!` character removed does not match. "
                    "If the option starts with a `+` prefix then regexes are read from the newline-separated "
                    "UTF-8 text file given after the `+` prefix, one regex per line inside of the text file. The basename "
                    "must contain the substring 'bzfs_argument_file'.\n\n"
-                   f"{group_include_regex_default_help} "
-                   f"Example: `--{grup}-include-regex compression recordsize`. "
+                   f"Example: `--{grup}-include-regex compression recordsize`.\n\n"
+                   "Example that matches several properties with one regex: "
+                   f"`--{grup}-include-regex '{_ZFS_RECV_O_REGEX_EXAMPLE}'`.\n\n"
                    "More examples: `.*` (include all properties), `foo bar myapp:.*` (include three regexes) "
                    f"`+{grup}_regexes_bzfs_argument_file.txt`, `+/path/to/{grup}_regexes_bzfs_argument_file.txt`\n\n"
                    "See https://openzfs.github.io/openzfs-docs/man/master/7/zfsprops.7.html\n\n"))

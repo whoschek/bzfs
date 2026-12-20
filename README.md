@@ -2202,16 +2202,19 @@ applied before the 'zfs-recv-x' group.
   '-o' options in --zfs-recv-program-opt(s), unless another '-o' or '-x' option with the same name already exists therein. In
   other words, --zfs-recv-program-opt(s) takes precedence.
 
-  Zero or more regexes can be specified. Specify zero regexes to append no extra '-o' option. A leading `!` character
-  indicates logical negation, i.e. the regex matches if the regex with the leading `!` character removed does not match. If
-  the option starts with a `+` prefix then regexes are read from the newline-separated UTF-8 text file given after the `+`
-  prefix, one regex per line inside of the text file. The basename must contain the substring 'bzfs_argument_file'.
+  Specify zero or more regexes. With zero regexes (the default), no properties are selected and no extra '-o' options are
+  appended. A leading `!` character indicates logical negation, i.e. the regex matches if the regex with the leading `!`
+  character removed does not match. If the option starts with a `+` prefix then regexes are read from the newline-separated
+  UTF-8 text file given after the `+` prefix, one regex per line inside of the text file. The basename must contain the
+  substring 'bzfs_argument_file'.
 
-  The default regex is
-  'aclinherit|aclmode|acltype|atime|checksum|compression|copies|logbias|primarycache|recordsize|redundant_metadata|relatime|secondarycache|snapdir|sync|xattr'.
-  Example: `--zfs-recv-o-include-regex compression recordsize`. More examples: `.*` (include all properties), `foo bar
-  myapp:.*` (include three regexes) `+zfs-recv-o_regexes_bzfs_argument_file.txt`,
-  `+/path/to/zfs-recv-o_regexes_bzfs_argument_file.txt`
+  Example: `--zfs-recv-o-include-regex compression recordsize`.
+
+  Example that matches several properties with one regex: `--zfs-recv-o-include-regex
+  'aclinherit|aclmode|acltype|atime|checksum|compression|copies|logbias|primarycache|recordsize|redundant_metadata|relatime|secondarycache|snapdir|sync|xattr'`.
+
+  More examples: `.*` (include all properties), `foo bar myapp:.*` (include three regexes)
+  `+zfs-recv-o_regexes_bzfs_argument_file.txt`, `+/path/to/zfs-recv-o_regexes_bzfs_argument_file.txt`
 
   See https://openzfs.github.io/openzfs-docs/man/master/7/zfsprops.7.html
 
@@ -2260,14 +2263,19 @@ applied before the 'zfs-recv-x' group.
   '-x' options in --zfs-recv-program-opt(s), unless another '-o' or '-x' option with the same name already exists therein. In
   other words, --zfs-recv-program-opt(s) takes precedence.
 
-  Zero or more regexes can be specified. Specify zero regexes to append no extra '-x' option. A leading `!` character
-  indicates logical negation, i.e. the regex matches if the regex with the leading `!` character removed does not match. If
-  the option starts with a `+` prefix then regexes are read from the newline-separated UTF-8 text file given after the `+`
-  prefix, one regex per line inside of the text file. The basename must contain the substring 'bzfs_argument_file'.
+  Specify zero or more regexes. With zero regexes (the default), no properties are selected and no extra '-x' options are
+  appended. A leading `!` character indicates logical negation, i.e. the regex matches if the regex with the leading `!`
+  character removed does not match. If the option starts with a `+` prefix then regexes are read from the newline-separated
+  UTF-8 text file given after the `+` prefix, one regex per line inside of the text file. The basename must contain the
+  substring 'bzfs_argument_file'.
 
-  The default is to include no properties, thus by default no extra '-x' option is appended. Example:
-  `--zfs-recv-x-include-regex compression recordsize`. More examples: `.*` (include all properties), `foo bar myapp:.*`
-  (include three regexes) `+zfs-recv-x_regexes_bzfs_argument_file.txt`, `+/path/to/zfs-recv-x_regexes_bzfs_argument_file.txt`
+  Example: `--zfs-recv-x-include-regex compression recordsize`.
+
+  Example that matches several properties with one regex: `--zfs-recv-x-include-regex
+  'aclinherit|aclmode|acltype|atime|checksum|compression|copies|logbias|primarycache|recordsize|redundant_metadata|relatime|secondarycache|snapdir|sync|xattr'`.
+
+  More examples: `.*` (include all properties), `foo bar myapp:.*` (include three regexes)
+  `+zfs-recv-x_regexes_bzfs_argument_file.txt`, `+/path/to/zfs-recv-x_regexes_bzfs_argument_file.txt`
 
   See https://openzfs.github.io/openzfs-docs/man/master/7/zfsprops.7.html
 
