@@ -28,7 +28,7 @@ from typing import (
 from bzfs_main.util.retry import (
     Retry,
     RetryableError,
-    RetryError,
+    RetryExhaustedError,
     RetryPolicy,
     call_with_retries,
 )
@@ -101,7 +101,7 @@ class TestCallWithRetriesBenchmark(unittest.TestCase):
 
         try:  # warmup
             call_with_retries(fn, policy=retry_policy.copy(max_retries=100), log=None)
-        except RetryError:
+        except RetryExhaustedError:
             pass
 
         log = logging.getLogger("TestCallWithRetriesBenchmark")
@@ -118,7 +118,7 @@ class TestCallWithRetriesBenchmark(unittest.TestCase):
         for _ in range(runs):
             try:
                 call_with_retries(fn, policy=retry_policy, log=None)
-            except RetryError:
+            except RetryExhaustedError:
                 pass
 
         elapsed_secs = time.perf_counter() - start

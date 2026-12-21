@@ -56,7 +56,7 @@ from bzfs_main.util.retry import (
     BackoffStrategy,
     Retry,
     RetryableError,
-    RetryError,
+    RetryExhaustedError,
     RetryPolicy,
     RetryTerminationError,
     RetryTiming,
@@ -1408,7 +1408,7 @@ class TestWrap(unittest.IsolatedAsyncioTestCase):
         giveup = Wrap(giveup_if_budget_exceeded).ignore_exceptions(
             exceptions=(ConnectionError, TimeoutError), fallback="budget unavailable"
         )
-        with self.assertRaises(RetryError) as cm:
+        with self.assertRaises(RetryExhaustedError) as cm:
             call_with_retries(fn, policy, giveup=giveup)
         self.assertEqual("budget unavailable", cm.exception.outcome.giveup_reason)
         self.assertEqual(0, cm.exception.outcome.retry.count)

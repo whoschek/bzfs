@@ -34,17 +34,17 @@ Usage:
 - Invoke ``call_with_retries(fn=fn, policy=policy, log=logger)`` or call_with_retries_async with a standard logging.Logger.
 - On success, the result of calling ``fn`` is returned.
 - By default on exhaustion, call_with_retries* either re-raises the last underlying ``RetryableError.__cause__``, or raises
-  ``RetryError`` (wrapping the last ``RetryableError``), like so:
+  ``RetryExhaustedError`` (wrapping the last ``RetryableError``), like so:
   - if ``RetryPolicy.reraise`` is True and the last ``RetryableError.__cause__`` is not None, re-raise the last
     ``RetryableError.__cause__`` with its original context and traceback. If the cause has no traceback, use the
     traceback of the last ``RetryableError``.
-  - Otherwise, raise ``RetryError`` (wrapping the last ``RetryableError``, preserving its ``__cause__`` chain).
+  - Otherwise, raise ``RetryExhaustedError`` (wrapping the last ``RetryableError``, preserving its ``__cause__`` chain).
   - The default is ``RetryPolicy.reraise=True``.
 
 Advanced Configuration:
 -----------------------
 - Tune ``RetryPolicy`` parameters to control maximum retries, sleep bounds, elapsed-time budget, logging, etc.
-- Use ``RetryPolicy.config: RetryConfig`` to control logging settings.
+- Use ``RetryPolicy.logconfig: RetryLogConfig`` to control logging settings.
 - Set ``log=None`` to disable logging, or customize ``info_loglevel`` / ``warning_loglevel`` for structured logs.
 - Supply a ``giveup(AttemptOutcome)`` callback to stop retrying based on domain-specific logic (for example, decisions based
   on time budget/quota).
@@ -77,7 +77,7 @@ Expert Configuration:
 - To keep calling code retry-transparent, set ``RetryPolicy.reraise=True`` (the default) *and* raise retryable failures as
   ``raise RetryableError(...) from exc``. Client code now won't notice whether call_with_retries* is used or not.
 - To make exhaustion observable to calling code, set ``RetryPolicy.reraise=False``: by default call_with_retries* now always
-  raises ``RetryError`` (wrapping the last ``RetryableError``) on exhaustion, so callers now catch ``RetryError`` and can
+  raises ``RetryExhaustedError`` (wrapping the last ``RetryableError``) on exhaustion, so callers now catch ``RetryExhaustedError`` and can
   inspect the last underlying exception via ``err.outcome``, ``err.__cause__``, and even ``err.__cause__.__cause__`` when
   present.
 - Set ``RetryPolicy.timing`` to customize reading the current monotonic time, sleeping and optional async termination.
@@ -237,33 +237,33 @@ def after_attempt_log_failure(outcome: AttemptOutcome) -> None:
     failures; thread-safe."""
     retry: Retry = outcome.retry
     policy: RetryPolicy = retry.policy
-    config: RetryConfig = policy.config
-    if outcome.is_success or retry.log is None or not config.enable_logging:
+    logconfig: RetryLogConfig = policy.logconfig
+    if outcome.is_success or retry.log is None or not logconfig.enable_logging:
         return
     log: logging.Logger = retry.log
     assert isinstance(outcome.result, RetryableError)
     retryable_error: RetryableError = outcome.result
     if not outcome.is_exhausted:
-        if log.isEnabledFor(config.info_loglevel):  # Retrying X in Y ms ...
-            m1: str = config.format_msg(outcome)
-            m2: str = config.format_pair(retry.count + 1, policy.max_retries)
-            m3: str = config.format_duration(outcome.sleep_nanos)
-            log.log(config.info_loglevel, "%s", f"{m1}{m2} in {m3}{config.dots}", extra=config.extra)
+        if log.isEnabledFor(logconfig.info_loglevel):  # Retrying X in Y ms ...
+            m1: str = logconfig.format_msg(outcome)
+            m2: str = logconfig.format_pair(retry.count + 1, policy.max_retries)
+            m3: str = logconfig.format_duration(outcome.sleep_nanos)
+            log.log(logconfig.info_loglevel, "%s", f"{m1}{m2} in {m3}{logconfig.dots}", extra=logconfig.extra)
     else:
-        if policy.max_retries > 0 and log.isEnabledFor(config.warning_loglevel) and not outcome.is_terminated:
+        if policy.max_retries > 0 and log.isEnabledFor(logconfig.warning_loglevel) and not outcome.is_terminated:
             reason: str = "" if outcome.giveup_reason is None else f"{outcome.giveup_reason}; "
-            format_duration: Callable[[int], str] = config.format_duration  # lambda: nanos
+            format_duration: Callable[[int], str] = logconfig.format_duration  # lambda: nanos
             log.log(
-                config.warning_loglevel,
+                logconfig.warning_loglevel,
                 "%s",
-                f"{config.format_msg(outcome)}"
+                f"{logconfig.format_msg(outcome)}"
                 f"exhausted; giving up because {reason}the last "
-                f"{config.format_pair(retry.count, policy.max_retries)} retries across "
-                f"{config.format_pair(format_duration(outcome.elapsed_nanos), format_duration(policy.max_elapsed_nanos))} "
-                "failed",
-                exc_info=retryable_error if config.exc_info else None,
-                stack_info=config.stack_info,
-                extra=config.extra,
+                f"{logconfig.format_pair(retry.count, policy.max_retries)} retries across "
+                f"{logconfig.format_pair(format_duration(outcome.elapsed_nanos), format_duration(policy.max_elapsed_nanos))}"
+                " failed",
+                exc_info=retryable_error if logconfig.exc_info else None,
+                stack_info=logconfig.stack_info,
+                extra=logconfig.extra,
             )
 
 
@@ -298,7 +298,7 @@ def on_exhaustion_raise(outcome: AttemptOutcome) -> NoReturn:
         finally:
             object.__setattr__(cause, "__context__", original_context)  # also works for frozen dataclass exceptions
     else:
-        raise RetryError(outcome=outcome) from retryable_error
+        raise RetryExhaustedError(outcome=outcome) from retryable_error
 
 
 def _update_previous_outcomes(
@@ -357,11 +357,11 @@ def call_with_retries(
     """Runs the function ``fn`` and returns its result; retries on failure as indicated by policy; thread-safe.
 
     By default on exhaustion, call_with_retries() either re-raises the last underlying ``RetryableError.__cause__``, or raises
-    ``RetryError`` (wrapping the last ``RetryableError``), like so:
+    ``RetryExhaustedError`` (wrapping the last ``RetryableError``), like so:
     - if ``RetryPolicy.reraise`` is True and the last ``RetryableError.__cause__`` is not None, re-raise the last
       ``RetryableError.__cause__`` with its original context and traceback. If the cause has no traceback, use the
       traceback of the last ``RetryableError``.
-    - Otherwise, raise ``RetryError`` (wrapping the last ``RetryableError``, preserving its ``__cause__`` chain).
+    - Otherwise, raise ``RetryExhaustedError`` (wrapping the last ``RetryableError``, preserving its ``__cause__`` chain).
     - The default is ``RetryPolicy.reraise=True``.
 
     On the exhaustion path, ``on_exhaustion`` will be called exactly once (after the final after_attempt). The default
@@ -670,8 +670,8 @@ class RetryableError(Exception):
 
 #############################################################################
 @final
-class RetryError(Exception):
-    """Indicates that retries have been exhausted; the last RetryableError is in RetryError.__cause__."""
+class RetryExhaustedError(Exception):
+    """Indicates that retries have been exhausted; the last RetryableError is in RetryExhaustedError.__cause__."""
 
     outcome: Final[AttemptOutcome]
     """Metadata that describes why and how call_with_retries() gave up."""
@@ -970,8 +970,8 @@ class RetryTiming:
 
 #############################################################################
 def _format_msg(outcome: AttemptOutcome) -> str:
-    """Default implementation of ``format_msg`` callback for RetryConfig; creates simple log message; thread-safe."""
-    display_msg: str = outcome.retry.policy.config.display_msg
+    """Default implementation of ``format_msg`` callback for RetryLogConfig; creates simple log message; thread-safe."""
+    display_msg: str = outcome.retry.policy.logconfig.display_msg
     msg: str = f"{display_msg} " if display_msg else ""
     assert isinstance(outcome.result, RetryableError)
     errmsg: str = outcome.result.display_msg_str()
@@ -983,7 +983,7 @@ def _format_msg(outcome: AttemptOutcome) -> str:
 
 
 def _format_pair(first: object, second: object) -> str:
-    """Default implementation of ``format_pair`` callback for RetryConfig; creates simple log message part; thread-safe."""
+    """Default implementation of ``format_pair`` callback for RetryLogConfig; creates simple log message part; thread-safe."""
     if second == INFINITY_MAX_RETRIES:
         second = "∞"
     return f"[{first}/{second}]"
@@ -991,7 +991,7 @@ def _format_pair(first: object, second: object) -> str:
 
 @dataclass(frozen=True, **_KW_ONLY)
 @final
-class RetryConfig:
+class RetryLogConfig:
     """Configures logging for call_with_retries(); all defaults work out of the box; immutable."""
 
     display_msg: str = "Retrying"  # message prefix for retry log messages
@@ -1007,7 +1007,7 @@ class RetryConfig:
     extra: Mapping[str, object] | None = dataclasses.field(default=None, repr=False, compare=False)  # passed to Logger.log()
     context: object = dataclasses.field(default=None, repr=False, compare=False)  # optional domain specific info
 
-    def copy(self, **override_kwargs: Any) -> RetryConfig:
+    def copy(self, **override_kwargs: Any) -> RetryLogConfig:
         """Creates a new config copying an existing one with the specified fields overridden for customization."""
         return dataclasses.replace(self, **override_kwargs)
 
@@ -1056,7 +1056,7 @@ class RetryPolicy:
     max_previous_outcomes: int = 0
     """Pass the N=max_previous_outcomes most recent AttemptOutcome objects to callbacks via Retry.previous_outcomes."""
 
-    config: RetryConfig = dataclasses.field(default=RetryConfig(), repr=False, compare=False)
+    logconfig: RetryLogConfig = dataclasses.field(default=RetryLogConfig(), repr=False, compare=False)
     """Configures logging behavior."""
 
     timing: RetryTiming = dataclasses.field(default=RetryTiming(), repr=False)
@@ -1077,7 +1077,7 @@ class RetryPolicy:
             exponential_base=getattr(args, "retry_exponential_base", 2),
             reraise=getattr(args, "retry_reraise", True),
             max_previous_outcomes=getattr(args, "retry_max_previous_outcomes", 0),
-            config=getattr(args, "retry_config", RetryConfig()),
+            logconfig=getattr(args, "retry_logconfig", RetryLogConfig()),
             timing=getattr(args, "retry_timing", RetryTiming()),
             context=getattr(args, "retry_context", None),
         )

@@ -44,8 +44,8 @@ from bzfs_main.util.retry import (
     AttemptOutcome,
     Retry,
     RetryableError,
-    RetryConfig,
-    RetryError,
+    RetryExhaustedError,
+    RetryLogConfig,
     RetryPolicy,
     RetryTiming,
     all_giveup_async,
@@ -293,7 +293,7 @@ class TestAsyncCallWithRetries(unittest.IsolatedAsyncioTestCase):
             await asyncio.sleep(0)
             events.append((outcome.is_success, outcome.is_exhausted, outcome.retry.count))
 
-        with self.assertRaises(RetryError):
+        with self.assertRaises(RetryExhaustedError):
             await call_with_retries_async(fn, policy=retry_policy, after_attempt=after_attempt, log=None)
 
         self.assertEqual([(False, True, 0)], events)
@@ -1081,7 +1081,7 @@ class TestAsyncCallWithRetries(unittest.IsolatedAsyncioTestCase):
         async def fn(_retry: Retry) -> str:
             raise RetryableError("fail") from ValueError("boom")
 
-        with self.assertRaises(RetryError):
+        with self.assertRaises(RetryExhaustedError):
             await call_with_retries_async(
                 fn,
                 policy=retry_policy,
@@ -1111,7 +1111,7 @@ class TestAsyncCallWithRetries(unittest.IsolatedAsyncioTestCase):
         async def fn(_retry: Retry) -> str:
             raise RetryableError("fail") from ValueError("boom")
 
-        with self.assertRaises(RetryError):
+        with self.assertRaises(RetryExhaustedError):
             await call_with_retries_async(
                 fn,
                 policy=retry_policy,
@@ -1167,8 +1167,8 @@ class TestAsyncCallWithRetries(unittest.IsolatedAsyncioTestCase):
         before_attempt_calls: list[int] = []
         outcomes: list[AttemptOutcome] = []
         retry_policy = RetryPolicy.no_retries()
-        retry_config = RetryConfig(display_msg="template")
-        retry_policy = retry_policy.copy(config=retry_config)
+        logconfig = RetryLogConfig(display_msg="template")
+        retry_policy = retry_policy.copy(logconfig=logconfig)
         template_log = MagicMock(spec=logging.Logger)
 
         def before_attempt(retry: Retry) -> int:
@@ -1188,7 +1188,7 @@ class TestAsyncCallWithRetries(unittest.IsolatedAsyncioTestCase):
         async def fn(retry: Retry) -> str:
             calls.append(retry.count)
             self.assertIs(retry_policy, retry.policy)
-            self.assertIs(retry_config, retry.policy.config)
+            self.assertIs(logconfig, retry.policy.logconfig)
             return "hello"
 
         with self.subTest("default_logger_from_template"):
@@ -1509,9 +1509,9 @@ class TestAsyncRetryTemplateCall(unittest.IsolatedAsyncioTestCase):
             log=None,
         )
 
-        with self.assertRaises(RetryError):
+        with self.assertRaises(RetryExhaustedError):
             await template()
-        with self.assertRaises(RetryError):
+        with self.assertRaises(RetryExhaustedError):
             await template.call_with_retries(fn, on_retryable_error=override_on_retryable_error)
 
         self.assertEqual([0, 1], template_counts)

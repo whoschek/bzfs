@@ -56,8 +56,8 @@ from bzfs_main.util.retry import (
     BackoffContext,
     Retry,
     RetryableError,
-    RetryConfig,
-    RetryError,
+    RetryExhaustedError,
+    RetryLogConfig,
     RetryPolicy,
     RetryTemplate,
     RetryTerminationError,
@@ -83,7 +83,7 @@ def suite() -> unittest.TestSuite:
         TestRetryTiming,
         TestCallWithRetries,
         TestRetryPolicyCopy,
-        TestRetryConfigCopy,
+        TestRetryLogConfigCopy,
         TestRetryTemplateCopy,
         TestRetryTemplateCall,
         TestRetryTemplateWraps,
@@ -261,12 +261,12 @@ class TestRetryTiming(unittest.TestCase):
         retry_policy = pickle.loads(pickle.dumps(RetryPolicy()))
         self.assertEqual(RetryPolicy(), retry_policy)
 
-    def test_retry_policy_with_non_default_config_is_pickleable(self) -> None:
-        """RetryPolicy pickling should preserve RetryConfig payload fields."""
-        original = RetryPolicy(config=RetryConfig(display_msg="pickle-me", enable_logging=False))
+    def test_retry_policy_with_non_default_logconfig_is_pickleable(self) -> None:
+        """RetryPolicy pickling should preserve RetryLogConfig payload fields."""
+        original = RetryPolicy(logconfig=RetryLogConfig(display_msg="pickle-me", enable_logging=False))
         roundtripped = pickle.loads(pickle.dumps(original))
-        self.assertEqual("pickle-me", roundtripped.config.display_msg)
-        self.assertEqual(False, roundtripped.config.enable_logging)
+        self.assertEqual("pickle-me", roundtripped.logconfig.display_msg)
+        self.assertEqual(False, roundtripped.logconfig.enable_logging)
 
 
 #############################################################################
@@ -293,6 +293,7 @@ class TestCallWithRetries(unittest.TestCase):
         )
         self.assertEqual(expected, repr(retry_policy))
 
+        logconfig = RetryLogConfig(display_msg="custom")
         args = argparse.Namespace(
             max_retries=1,
             retry_min_sleep_secs=2,
@@ -300,8 +301,10 @@ class TestCallWithRetries(unittest.TestCase):
             retry_max_sleep_secs=4,
             retry_max_elapsed_secs=5,
             retry_exponential_base=6,
+            retry_logconfig=logconfig,
         )
         retry_policy = RetryPolicy.from_namespace(args)
+        self.assertIs(logconfig, retry_policy.logconfig)
         self.assertEqual(expected, repr(retry_policy))
 
     def test_call_with_retries_success(self) -> None:
@@ -324,7 +327,7 @@ class TestCallWithRetries(unittest.TestCase):
 
         mock_log = MagicMock(spec=Logger)
         self.assertEqual(
-            "ok", call_with_retries(fn, policy=retry_policy.copy(config=RetryConfig(display_msg="foo")), log=mock_log)
+            "ok", call_with_retries(fn, policy=retry_policy.copy(logconfig=RetryLogConfig(display_msg="foo")), log=mock_log)
         )
         self.assertEqual([0, 1, 2], calls)
         self.assertEqual(2, len(mock_log.log.call_args_list))
@@ -333,7 +336,7 @@ class TestCallWithRetries(unittest.TestCase):
         mock_log = MagicMock(spec=Logger)
         mock_log.isEnabledFor = lambda level: level >= logging.ERROR
         self.assertEqual(
-            "ok", call_with_retries(fn, policy=retry_policy.copy(config=RetryConfig(display_msg="foo")), log=mock_log)
+            "ok", call_with_retries(fn, policy=retry_policy.copy(logconfig=RetryLogConfig(display_msg="foo")), log=mock_log)
         )
         self.assertEqual([0, 1, 2], calls)
         self.assertEqual(0, len(mock_log.log.call_args_list))
@@ -404,7 +407,7 @@ class TestCallWithRetries(unittest.TestCase):
 
         # log=None should skip all logging but still perform retries and return successfully
         self.assertEqual(
-            "ok", call_with_retries(fn, policy=retry_policy.copy(config=RetryConfig(display_msg="foo")), log=None)
+            "ok", call_with_retries(fn, policy=retry_policy.copy(logconfig=RetryLogConfig(display_msg="foo")), log=None)
         )
         self.assertEqual([0, 1], calls)
 
@@ -425,7 +428,7 @@ class TestCallWithRetries(unittest.TestCase):
             call_with_retries(fn, policy=retry_policy, log=MagicMock(spec=Logger))
 
     def test_call_with_retries_retryable_without_cause_raises_retry_error(self) -> None:
-        """Ensures that if RetryableError has no __cause__, exhaustion raises RetryError with the RetryableError as the
+        """Ensures that if RetryableError has no __cause__, exhaustion raises RetryExhaustedError with the RetryableError as the
         chained cause."""
         retry_policy = RetryPolicy(
             max_retries=1,
@@ -439,7 +442,7 @@ class TestCallWithRetries(unittest.TestCase):
             # Intentionally do not use 'from exc' so __cause__ stays None.
             raise RetryableError("fail", retry_immediately_once=True)
 
-        with self.assertRaises(RetryError) as cm:
+        with self.assertRaises(RetryExhaustedError) as cm:
             call_with_retries(fn, policy=retry_policy, log=None)
         retry_error = cm.exception
         cause = retry_error.__cause__
@@ -451,7 +454,7 @@ class TestCallWithRetries(unittest.TestCase):
         self.assertEqual("fail", str(cause))
 
     def test_call_with_retries_reraise_disabled_raises_retry_error_with_cause(self) -> None:
-        """Ensures reraise=False raises RetryError even when RetryableError preserves __cause__."""
+        """Ensures reraise=False raises RetryExhaustedError even when RetryableError preserves __cause__."""
         retry_policy = RetryPolicy(
             max_retries=1,
             min_sleep_secs=0,
@@ -464,7 +467,7 @@ class TestCallWithRetries(unittest.TestCase):
         def fn(retry: Retry) -> None:
             raise RetryableError("fail", retry_immediately_once=True) from ValueError("boom")
 
-        with self.assertRaises(RetryError) as cm:
+        with self.assertRaises(RetryExhaustedError) as cm:
             call_with_retries(fn, policy=retry_policy, log=None)
         retry_error = cm.exception
         self.assertIsInstance(retry_error.__cause__, RetryableError)
@@ -595,7 +598,7 @@ class TestCallWithRetries(unittest.TestCase):
         self.assertEqual(1, sleep.call_count)
 
     def test_call_with_retries_giveup_reason_in_retry_error(self) -> None:
-        """Ensures giveup_reason is surfaced via RetryError when reraise is disabled."""
+        """Ensures giveup_reason is surfaced via RetryExhaustedError when reraise is disabled."""
         mock_log = MagicMock(spec=Logger)
 
         monotonic_ns = MagicMock(side_effect=[0, 1234])
@@ -620,7 +623,7 @@ class TestCallWithRetries(unittest.TestCase):
             self.assertIsInstance(outcome.result, RetryableError)
             return "circuit breaker triggered"
 
-        with self.assertRaises(RetryError) as cm:
+        with self.assertRaises(RetryExhaustedError) as cm:
             call_with_retries(fn, policy=retry_policy, giveup=giveup, log=mock_log)
 
         err = cm.exception
@@ -950,7 +953,7 @@ class TestCallWithRetries(unittest.TestCase):
             raise RetryableError("fail", retry_immediately_once=True) from ValueError("boom")
 
         with self.assertRaises(ValueError):
-            call_with_retries(fn, policy=retry_policy.copy(config=RetryConfig(display_msg="")), log=mock_log)
+            call_with_retries(fn, policy=retry_policy.copy(logconfig=RetryLogConfig(display_msg="")), log=mock_log)
 
         self.assertEqual(mock_log.log.call_count, 2)
         warning_call_args = mock_log.log.call_args_list[-1][0]
@@ -960,17 +963,17 @@ class TestCallWithRetries(unittest.TestCase):
 
     def test_default_format_msg(self) -> None:
         """Checks that the default formatter leaves a space before the retry count."""
-        config = RetryConfig()
-        retry = Retry(0, 0, 0, 0, 0, RetryPolicy(config=config), None, (), None)
+        logconfig = RetryLogConfig()
+        retry = Retry(0, 0, 0, 0, 0, RetryPolicy(logconfig=logconfig), None, (), None)
         outcome = AttemptOutcome(retry, False, False, False, None, 0, 0, RetryableError(display_msg="connect"))
-        self.assertEqual("Retrying connect ", config.format_msg(outcome))
+        self.assertEqual("Retrying connect ", logconfig.format_msg(outcome))
 
     def test_call_with_retries_format_msg_receives_outcome(self) -> None:
         """Uses one retry to check that format_msg can distinguish retrying from exhaustion."""
-        config = RetryConfig(format_msg=lambda outcome: "Budget " if outcome.is_exhausted else "Retry ")
-        policy = RetryPolicy(max_retries=1, max_sleep_secs=0, config=config)
+        logconfig = RetryLogConfig(format_msg=lambda outcome: "Budget " if outcome.is_exhausted else "Retry ")
+        policy = RetryPolicy(max_retries=1, max_sleep_secs=0, logconfig=logconfig)
         log = logging.getLogger(self.id())
-        with self.assertLogs(log) as logs, self.assertRaises(RetryError):
+        with self.assertLogs(log) as logs, self.assertRaises(RetryExhaustedError):
             call_with_retries(MagicMock(side_effect=RetryableError("fail")), policy=policy, log=log)
         self.assertTrue(logs.records[0].getMessage().startswith("Retry "))
         self.assertTrue(logs.records[1].getMessage().startswith("Budget exhausted"))
@@ -992,7 +995,9 @@ class TestCallWithRetries(unittest.TestCase):
         with self.assertRaises(ValueError):
             call_with_retries(
                 fn,
-                policy=retry_policy.copy(config=RetryConfig(info_loglevel=logging.DEBUG, warning_loglevel=logging.ERROR)),
+                policy=retry_policy.copy(
+                    logconfig=RetryLogConfig(info_loglevel=logging.DEBUG, warning_loglevel=logging.ERROR)
+                ),
                 log=mock_log,
             )
 
@@ -1602,7 +1607,7 @@ class TestCallWithRetries(unittest.TestCase):
         def fn(_retry: Retry) -> str:
             raise RetryableError("fail") from ValueError("boom")
 
-        with self.assertRaises(RetryError):
+        with self.assertRaises(RetryExhaustedError):
             RetryTemplate().call_with_retries(
                 fn,
                 policy=retry_policy,
@@ -1734,10 +1739,10 @@ class TestCallWithRetries(unittest.TestCase):
 
         mock_sleep = MagicMock()
         retry_policy = retry_policy.copy(timing=RetryTiming(sleep=mock_sleep, rng=lambda: rng))
-        config = RetryConfig()
+        logconfig = RetryLogConfig()
         actual = call_with_retries(
             fn,
-            policy=retry_policy.copy(config=config),
+            policy=retry_policy.copy(logconfig=logconfig),
             after_attempt=after_attempt,
             log=None,
         )
@@ -1755,7 +1760,7 @@ class TestCallWithRetries(unittest.TestCase):
         mock_sleep.assert_called_once()
         self.assertEqual(retry_policy.initial_max_sleep_nanos, mock_sleep.call_args.args[0])
         self.assertIs(events[0].retry, mock_sleep.call_args.args[1])
-        self.assertIs(config, mock_sleep.call_args.args[1].policy.config)
+        self.assertIs(logconfig, mock_sleep.call_args.args[1].policy.logconfig)
         rng.randint.assert_not_called()
 
     def test_thread_local_rng_is_cached_after_first_initialization(self) -> None:
@@ -1840,7 +1845,7 @@ class TestCallWithRetries(unittest.TestCase):
         retry_repr = repr(retry_a)
         self.assertIn("Retry(", retry_repr)
         self.assertNotIn("policy", retry_repr)
-        self.assertNotIn("config", retry_repr)
+        self.assertNotIn("logconfig", retry_repr)
         self.assertEqual(retry_a, retry_a)
         self.assertFalse(retry_a != retry_a)
         retry_copy = retry_a.copy()
@@ -2132,21 +2137,21 @@ class TestRetryPolicyCopy(unittest.TestCase):
 
 
 #############################################################################
-class TestRetryConfigCopy(unittest.TestCase):
-    def test_copy_returns_distinct_but_equal_config(self) -> None:
-        """Ensures copy() returns a new RetryConfig instance with identical field values when no overrides are given."""
-        original = RetryConfig()
-        copied = original.copy()
+class TestRetryLogConfigCopy(unittest.TestCase):
+    def test_copy_returns_distinct_but_equal_logconfig(self) -> None:
+        """Ensures copy() returns a new RetryLogConfig instance with identical field values when no overrides are given."""
+        logconfig = RetryLogConfig()
+        copied_logconfig = logconfig.copy()
 
-        self.assertIsNot(original, copied)
-        self.assertEqual(original, copied)
+        self.assertIsNot(logconfig, copied_logconfig)
+        self.assertEqual(logconfig, copied_logconfig)
 
     def test_copy_overrides_selected_fields(self) -> None:
         """Ensures copy() correctly overrides selected fields while preserving others."""
-        original = RetryConfig(
+        logconfig = RetryLogConfig(
             display_msg="Retrying",
             dots=" ...",
-            format_msg=lambda outcome: outcome.retry.policy.config.display_msg,
+            format_msg=lambda outcome: outcome.retry.policy.logconfig.display_msg,
             format_duration=lambda nanos: f"{nanos}ns",
             info_loglevel=logging.INFO,
             warning_loglevel=logging.WARNING,
@@ -2155,7 +2160,7 @@ class TestRetryConfigCopy(unittest.TestCase):
             extra={"foo": "bar"},
         )
 
-        copied = original.copy(
+        copied_logconfig = logconfig.copy(
             display_msg="Copy",
             info_loglevel=logging.DEBUG,
             warning_loglevel=logging.ERROR,
@@ -2164,20 +2169,20 @@ class TestRetryConfigCopy(unittest.TestCase):
             extra={"baz": 1},
         )
 
-        self.assertIsNot(original, copied)
-        self.assertEqual("Copy", copied.display_msg)
-        self.assertEqual(" ...", copied.dots)
-        self.assertEqual(logging.DEBUG, copied.info_loglevel)
-        self.assertEqual(logging.ERROR, copied.warning_loglevel)
-        self.assertTrue(copied.exc_info)
-        self.assertTrue(copied.stack_info)
-        self.assertEqual({"baz": 1}, copied.extra)
+        self.assertIsNot(logconfig, copied_logconfig)
+        self.assertEqual("Copy", copied_logconfig.display_msg)
+        self.assertEqual(" ...", copied_logconfig.dots)
+        self.assertEqual(logging.DEBUG, copied_logconfig.info_loglevel)
+        self.assertEqual(logging.ERROR, copied_logconfig.warning_loglevel)
+        self.assertTrue(copied_logconfig.exc_info)
+        self.assertTrue(copied_logconfig.stack_info)
+        self.assertEqual({"baz": 1}, copied_logconfig.extra)
 
     def test_repr_hides_extra_and_context(self) -> None:
         """Ensures dataclass repr does not leak potentially sensitive context."""
-        cfg = RetryConfig(extra={"secret": "x"}, context={"token": "y"})
-        text = repr(cfg)
-        self.assertIn("RetryConfig(", text)
+        logconfig = RetryLogConfig(extra={"secret": "x"}, context={"token": "y"})
+        text = repr(logconfig)
+        self.assertIn("RetryLogConfig(", text)
         self.assertNotIn("extra=", text)
         self.assertNotIn("context=", text)
 
@@ -2195,7 +2200,7 @@ class TestRetryTemplateCopy(unittest.TestCase):
     def test_copy_overrides_selected_fields(self) -> None:
         """Ensures copy() correctly overrides selected fields while preserving others."""
         original_policy = RetryPolicy(max_retries=1)
-        original_config = RetryConfig(display_msg="orig")
+        original_logconfig = RetryLogConfig(display_msg="orig")
 
         def giveup(outcome: AttemptOutcome) -> object | None:
             return "circuit breaker triggered"
@@ -2205,21 +2210,21 @@ class TestRetryTemplateCopy(unittest.TestCase):
 
         log = MagicMock(spec=Logger)
         original: RetryTemplate = RetryTemplate(
-            policy=original_policy.copy(config=original_config),
+            policy=original_policy.copy(logconfig=original_logconfig),
             giveup=giveup,
             after_attempt=after_attempt,
             log=log,
         )
 
         new_policy = RetryPolicy(max_retries=2)
-        new_config = RetryConfig(display_msg="copy")
-        copied = original.copy(policy=new_policy.copy(config=new_config))
+        new_logconfig = RetryLogConfig(display_msg="copy")
+        copied = original.copy(policy=new_policy.copy(logconfig=new_logconfig))
 
         self.assertIsNot(original, copied)
         self.assertEqual(1, original.policy.max_retries)
         self.assertEqual(2, copied.policy.max_retries)
-        self.assertEqual("orig", original.policy.config.display_msg)
-        self.assertEqual("copy", copied.policy.config.display_msg)
+        self.assertEqual("orig", original.policy.logconfig.display_msg)
+        self.assertEqual("copy", copied.policy.logconfig.display_msg)
         self.assertIs(original.giveup, copied.giveup)
         self.assertIs(original.after_attempt, copied.after_attempt)
         self.assertIs(original.log, copied.log)
