@@ -31,6 +31,7 @@ from collections.abc import (
     Callable,
     Iterable,
     Mapping,
+    Sequence,
 )
 from enum import (
     Enum,
@@ -41,6 +42,7 @@ from typing import (
     Final,
     Generic,
     TypeVar,
+    Union,
     final,
     overload,
 )
@@ -70,6 +72,7 @@ from bzfs_main.util.retry import (
     giveup_if_backoff_exceeds_deadline,
     multi_after_attempt,
     multi_after_attempt_async,
+    raise_retryable_error_from,
 )
 
 
@@ -79,6 +82,7 @@ def suite() -> unittest.TestSuite:
         TestGiveupExamples,
         TestMiscBackoffStrategies,
         TestWrap,
+        TestCallWithExceptionHandlers,
     ]
     return unittest.TestSuite(unittest.TestLoader().loadTestsFromTestCase(test_case) for test_case in test_cases)
 
@@ -1470,3 +1474,332 @@ class TestWrap(unittest.IsolatedAsyncioTestCase):
         self.assertEqual("unavailable", await func2(TimeoutError()))
         with self.assertRaises(ValueError):
             await func2(ValueError())
+
+
+#############################################################################
+_T = TypeVar("_T")
+ExceptionPredicate = Union[bool, Callable[[BaseException], bool]]  # Type alias
+
+
+def call_with_exception_handlers(
+    fn: Callable[[], _T],  # typically a lambda
+    *,
+    continue_scanning_if_no_predicate_matches: bool = False,
+    handlers: Mapping[type[BaseException], Sequence[tuple[ExceptionPredicate, Callable[[BaseException], _T]]]],
+) -> _T:
+    """Convenience function that calls ``fn`` and returns its result; on exception runs the first matching handler in a per-
+    exception handler chain; composes independent handlers via predicates into one function, in Event-Predicate-Action style.
+
+    Lookup uses the exception type's Method Resolution Order (most-specific class in the exception class hierarchy wins). For
+    the first class that exists as a key in ``handlers``, its chain is scanned in order. Each chain element is
+    ``(predicate, handler)`` where ``predicate`` is either ``True`` (always matches), ``False`` (disabled), or
+    ``predicate(exc) -> bool``. The first matching handler is called with the exception and its return value is returned. If
+    no predicate matches then, by default, the original exception is re-raised and no less-specific handler chains are
+    consulted. Set ``continue_scanning_if_no_predicate_matches=True`` to continue scanning exception base classes instead.
+
+    Typically (but not necessarily) the handler raises a ``RetryableError``, via ``raise_retryable_error_from`` or similar.
+    Or it may raise another exception type (which will not be retried), or even return a fallback value instead of raising.
+
+    Example: turn transient ssh/zfs command failures into RetryableError for call_with_retries(), including feature flags:
+
+        def run_remote(retry: Retry) -> str:
+            p = subprocess.run(["ssh", "foo.example.com", "zfs", "list", "-H"], text=True, capture_output=True, check=True)
+            return p.stdout
+
+        def fn(retry: Retry) -> str:
+            return call_with_exception_handlers(
+                fn=lambda: run_remote(retry),
+                handlers={
+                    TimeoutError: [(True, raise_retryable_error_from)],
+                    ConnectionResetError: [(True, lambda exc: raise_retryable_error_from(exc, display_msg="ssh reset"))],
+                    subprocess.CalledProcessError: [
+                        (lambda exc: exc.returncode == 255, lambda exc: raise_retryable_error_from(exc, display_msg="ssh error")),
+                        (lambda exc: "cannot receive" in (exc.stderr or ""), lambda exc: raise_retryable_error_from(exc, display_msg="zfs recv")),
+                    ],
+                    OSError: [
+                        (lambda exc: getattr(exc, "errno", None) in {errno.ETIMEDOUT, errno.EHOSTUNREACH},
+                         lambda exc: raise_retryable_error_from(exc, display_msg=f"network: {exc}")),
+                        (False, lambda exc: raise_retryable_error_from(exc, display_msg="disabled handler example")),
+                    ],
+                },
+            )
+
+        stdout: str = call_with_retries(fn=fn, policy=RetryPolicy(max_retries=3))
+
+    Example: return a fallback value (no retry loop required):
+
+        def read_optional_file(path: str) -> str:
+            return call_with_exception_handlers(
+                fn=lambda: open(path, encoding="utf-8").read(),
+                handlers={FileNotFoundError: [(True, lambda _exc: "")]},
+            )
+    """
+    try:
+        return fn()
+    except BaseException as exc:
+        for cls in type(exc).__mro__:
+            handler_chain = handlers.get(cls)
+            if handler_chain is not None:
+                for predicate, handler in handler_chain:
+                    if predicate is True or (predicate is not False and predicate(exc)):
+                        return handler(exc)
+                if not continue_scanning_if_no_predicate_matches:
+                    raise
+        raise
+
+
+#############################################################################
+class TestCallWithExceptionHandlers(unittest.TestCase):
+    def test_call_with_exception_handlers_success_returns_value(self) -> None:
+        self.assertEqual("ok", call_with_exception_handlers(lambda: "ok", handlers={}))
+
+    def test_call_with_exception_handlers_no_match_reraises_original_exception(self) -> None:
+        err = ValueError("x")
+
+        def fn() -> None:
+            raise err
+
+        with self.assertRaises(ValueError) as cm:
+            call_with_exception_handlers(fn, handlers={KeyError: [(True, raise_retryable_error_from)]})
+        self.assertIs(err, cm.exception)
+
+    def test_call_with_exception_handlers_uses_base_class_handler_if_needed(self) -> None:
+        calls: list[str] = []
+
+        def fn() -> str:
+            raise KeyError("x")
+
+        def handler(exc: BaseException) -> str:
+            calls.append(type(exc).__name__)
+            return "handled"
+
+        self.assertEqual(
+            "handled",
+            call_with_exception_handlers(
+                fn,
+                handlers={
+                    Exception: [(True, lambda exc: handler(exc))],
+                    OSError: [(True, lambda exc: raise_retryable_error_from(exc, display_msg=f"OSError: {exc}"))],
+                },
+            ),
+        )
+        self.assertEqual(["KeyError"], calls)
+
+    def test_call_with_exception_handlers_uses_most_specific_handler(self) -> None:
+        calls: list[str] = []
+
+        def fn() -> str:
+            raise KeyError("x")
+
+        def base_handler(_exc: BaseException) -> str:
+            calls.append("base")
+            return "base"
+
+        def key_handler(_exc: BaseException) -> str:
+            calls.append("key")
+            return "key"
+
+        self.assertEqual(
+            "key",
+            call_with_exception_handlers(
+                fn,
+                handlers={
+                    Exception: [(True, base_handler)],
+                    KeyError: [(True, key_handler)],
+                },
+            ),
+        )
+        self.assertEqual(["key"], calls)
+
+    def test_call_with_exception_handlers_raise_retryable_error_from(self) -> None:
+        err = KeyError("x")
+
+        def fn() -> None:
+            raise err
+
+        with self.assertRaises(RetryableError) as cm:
+            call_with_exception_handlers(fn, handlers={KeyError: [(True, raise_retryable_error_from)]})
+        self.assertIs(err, cm.exception.__cause__)
+        self.assertEqual((), cm.exception.args)
+        self.assertEqual("KeyError", cm.exception.display_msg_str())
+
+    def test_call_with_exception_handlers_propagates_handler_exception(self) -> None:
+        err = KeyError("x")
+
+        def fn() -> None:
+            raise err
+
+        def handler(exc: BaseException) -> None:
+            self.assertIs(err, exc)
+            raise RetryableError("boom") from exc
+
+        with self.assertRaises(RetryableError) as cm:
+            call_with_exception_handlers(fn, handlers={KeyError: [(True, handler)]})
+        self.assertIs(err, cm.exception.__cause__)
+
+    def test_call_with_exception_handlers_predicate_types_and_order(self) -> None:
+        calls: list[str] = []
+        err = OSError("network glitch")
+
+        def fn() -> str:
+            raise err
+
+        def pred_false(_exc: BaseException) -> bool:
+            calls.append("pred_false")
+            return False
+
+        def handler(_exc: BaseException) -> str:
+            calls.append("handler")
+            return "handled"
+
+        def handler_disabled(_exc: BaseException) -> str:
+            calls.append("handler_disabled")
+            return "disabled"
+
+        self.assertEqual(
+            "handled",
+            call_with_exception_handlers(
+                fn,
+                handlers={
+                    OSError: [
+                        (False, handler_disabled),
+                        (pred_false, handler_disabled),
+                        (True, handler),
+                    ],
+                },
+            ),
+        )
+        self.assertEqual(["pred_false", "handler"], calls)
+
+    def test_call_with_exception_handlers_callable_predicate_true_runs_handler(self) -> None:
+        calls: list[str] = []
+        err = OSError("network glitch")
+
+        def fn() -> str:
+            raise err
+
+        def pred_true(_exc: BaseException) -> bool:
+            calls.append("pred_true")
+            return True
+
+        def handler(_exc: BaseException) -> str:
+            calls.append("handler")
+            return "handled"
+
+        def handler_never(_exc: BaseException) -> str:
+            calls.append("handler_never")
+            return "never"
+
+        self.assertEqual(
+            "handled",
+            call_with_exception_handlers(
+                fn,
+                handlers={
+                    OSError: [
+                        (pred_true, handler),
+                        (True, handler_never),
+                    ],
+                },
+            ),
+        )
+        self.assertEqual(["pred_true", "handler"], calls)
+
+    def test_call_with_exception_handlers_chain_present_but_no_predicate_matches_reraises(self) -> None:
+        calls: list[str] = []
+        err = KeyError("x")
+
+        def fn() -> str:
+            raise err
+
+        def base_handler(_exc: BaseException) -> str:
+            calls.append("base_handler")
+            return "base"
+
+        def pred_false(_exc: BaseException) -> bool:
+            calls.append("pred_false")
+            return False
+
+        def never_called_handler(_exc: BaseException) -> str:
+            calls.append("never_called_handler")
+            return "nope"
+
+        with self.assertRaises(KeyError) as cm:
+            call_with_exception_handlers(
+                fn,
+                handlers={
+                    KeyError: [
+                        (False, never_called_handler),
+                        (pred_false, never_called_handler),
+                    ],
+                    Exception: [(True, base_handler)],
+                },
+            )
+        self.assertIs(err, cm.exception)
+        self.assertEqual(["pred_false"], calls)
+
+    def test_call_with_exception_handlers_empty_chain_reraises_and_shadows_base_chain(self) -> None:
+        calls: list[str] = []
+        err = KeyError("x")
+
+        def fn() -> str:
+            raise err
+
+        def base_handler(_exc: BaseException) -> str:
+            calls.append("base_handler")
+            return "base"
+
+        with self.assertRaises(KeyError) as cm:
+            call_with_exception_handlers(
+                fn,
+                handlers={
+                    KeyError: [],
+                    Exception: [(True, base_handler)],
+                },
+            )
+        self.assertIs(err, cm.exception)
+        self.assertEqual([], calls)
+
+    def test_call_with_exception_handlers_fall_through_to_base_class_chain_if_enabled(self) -> None:
+        calls: list[str] = []
+        err = KeyError("x")
+
+        def fn() -> str:
+            raise err
+
+        def pred_false(_exc: BaseException) -> bool:
+            calls.append("pred_false")
+            return False
+
+        def base_handler(_exc: BaseException) -> str:
+            calls.append("base_handler")
+            return "base"
+
+        self.assertEqual(
+            "base",
+            call_with_exception_handlers(
+                fn,
+                continue_scanning_if_no_predicate_matches=True,
+                handlers={
+                    KeyError: [
+                        (False, base_handler),
+                        (pred_false, base_handler),
+                    ],
+                    Exception: [(True, base_handler)],
+                },
+            ),
+        )
+        self.assertEqual(["pred_false", "base_handler"], calls)
+
+        calls = []
+        self.assertEqual(
+            "base",
+            call_with_exception_handlers(
+                fn,
+                continue_scanning_if_no_predicate_matches=True,
+                handlers={
+                    KeyError: [],
+                    Exception: [(True, base_handler)],
+                },
+            ),
+        )
+        self.assertEqual(["base_handler"], calls)
