@@ -1820,7 +1820,6 @@ class TestReplication(AbstractTestCase):
                         idle_nanos=0,
                         policy=RetryPolicy(),
                         log=None,
-                        previous_outcomes=(),
                         call_context=None,
                     ),
                     has_descendant_dataset=False,

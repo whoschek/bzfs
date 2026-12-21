@@ -68,7 +68,6 @@ Expert Configuration:
   retry-after HTTP 429). The default is full-jitter exponential backoff with cap (aka industry standard).
 - Supply a ``before_attempt(Retry)`` callback for optional rate limiting or other forms of internal backpressure.
 - Supply a ``on_retryable_error(AttemptOutcome)`` callback, e.g. to count failures (RetryableError) caught by the retry loop.
-- Set ``RetryPolicy.max_previous_outcomes > 0`` to pass the N most recent AttemptOutcome objects to callbacks (default is 0).
 - Use a fresh Python closure per call_with_retries() invocation to carry domain-specific state between attempts, e.g., when
   switching endpoints or resuming from an offset.
 - Use ``[Async]RetryTemplate`` as a bag-of-knobs configuration template for functions that shall be retried in similar ways.
@@ -139,14 +138,12 @@ import random
 import sys
 import threading
 import time
-import traceback
 from collections.abc import (
     Awaitable,
     Callable,
     Coroutine,
     Iterable,
     Mapping,
-    Sequence,
 )
 from dataclasses import (
     dataclass,
@@ -166,11 +163,6 @@ from typing import (
 
 if TYPE_CHECKING:
     import asyncio
-
-if sys.version_info >= (3, 11):
-    from builtins import (
-        BaseExceptionGroup,
-    )
 
 from bzfs_main.util.utils import (
     human_readable_duration,
@@ -301,42 +293,6 @@ def on_exhaustion_raise(outcome: AttemptOutcome) -> NoReturn:
         raise RetryExhaustedError(outcome=outcome) from retryable_error
 
 
-def _update_previous_outcomes(
-    previous_outcomes: tuple[AttemptOutcome, ...], outcome: AttemptOutcome, policy: RetryPolicy, retry: Retry
-) -> tuple[AttemptOutcome, ...]:
-    """Computes value of previous_outcomes for next retry iteration."""
-    n: int = policy.max_previous_outcomes
-    if n > 0:  # outcome will be passed to next attempt via Retry.previous_outcomes
-        if previous_outcomes:  # detach to reduce memory footprint
-            outcome = outcome.copy(retry=retry.copy(previous_outcomes=()))
-        if len(previous_outcomes) >= n:
-            evicted: AttemptOutcome = previous_outcomes[0]
-            assert isinstance(evicted.result, RetryableError)
-            _clear_exception_frames(evicted.result)  # eviction: drop references to local variables to bound memory footprint
-            previous_outcomes = previous_outcomes[1:]
-        previous_outcomes = previous_outcomes + (outcome,)
-    return previous_outcomes
-
-
-def _clear_exception_frames(error: BaseException) -> None:
-    """Clear traceback references to local variables throughout the exception graph of causes, contexts, exception-groups."""
-    # on Python < 3.13 traceback.clear_frames() closes live generators and coroutines, which would be a bug.
-    if sys.version_info >= (3, 13):
-        pending: list[BaseException] = [error]
-        seen: set[int] = set()
-        while pending:
-            current: BaseException = pending.pop()
-            if id(current) in seen:
-                continue  # graph cycle protection
-            seen.add(id(current))
-            for linked in (current.__cause__, current.__context__):
-                if linked is not None:
-                    pending.append(linked)
-            if isinstance(current, BaseExceptionGroup):
-                pending.extend(current.exceptions)
-            traceback.clear_frames(current.__traceback__)
-
-
 #############################################################################
 _T = TypeVar("_T")
 
@@ -371,7 +327,6 @@ def call_with_retries(
     retry_count: int = 0
     idle_nanos: int = 0
     curr_max_delay_nanos: int = policy.initial_max_delay_nanos
-    previous_outcomes: tuple[AttemptOutcome, ...] = ()  # for safety pass *immutable* deque to callbacks
     ctx = call_context
     timing: RetryTiming = policy.timing
     sleep: Callable[[int, Retry], None] = timing.sleep
@@ -379,9 +334,8 @@ def call_with_retries(
     call_start_nanos: Final[int] = monotonic_ns()
     while True:
         before_attempt_nanos: int = monotonic_ns() if retry_count != 0 else call_start_nanos
-        prev: tuple[AttemptOutcome, ...] = previous_outcomes
         retry: Retry = Retry(
-            retry_count, call_start_nanos, before_attempt_nanos, before_attempt_nanos, idle_nanos, policy, log, prev, ctx
+            retry_count, call_start_nanos, before_attempt_nanos, before_attempt_nanos, idle_nanos, policy, log, ctx
         )
         try:
             if before_attempt is not before_attempt_noop:
@@ -391,9 +345,8 @@ def call_with_retries(
                     sleep(before_attempt_sleep_nanos, retry)  # e.g. wait due to rate limiting or internal backpressure
                 attempt_start_nanos: int = monotonic_ns()
                 idle_nanos += attempt_start_nanos - before_attempt_nanos
-                pol = policy
                 retry = Retry(
-                    retry_count, call_start_nanos, before_attempt_nanos, attempt_start_nanos, idle_nanos, pol, log, prev, ctx
+                    retry_count, call_start_nanos, before_attempt_nanos, attempt_start_nanos, idle_nanos, policy, log, ctx
                 )
             timing.on_before_attempt(retry)
             result: _T = fn(retry)  # Call the target function and supply retry attempt number and other metadata
@@ -423,7 +376,6 @@ def call_with_retries(
                     sleep(sleep_nanos, retry)
                     idle_nanos += sleep_nanos
                     if not is_terminated(retry):
-                        previous_outcomes = _update_previous_outcomes(previous_outcomes, outcome, policy, retry)
                         del outcome  # help gc
                         retry_count += 1
                         continue  # continue retry loop with next attempt
@@ -463,7 +415,6 @@ async def call_with_retries_async(
     retry_count: int = 0
     idle_nanos: int = 0
     curr_max_delay_nanos: int = policy.initial_max_delay_nanos
-    previous_outcomes: tuple[AttemptOutcome, ...] = ()  # for safety pass *immutable* deque to callbacks
     ctx = call_context
     timing: RetryTiming = policy.timing
     sleep: Callable[[int, Retry], Awaitable[None]] = timing.sleep_async
@@ -471,9 +422,8 @@ async def call_with_retries_async(
     call_start_nanos: Final[int] = monotonic_ns()
     while True:
         before_attempt_nanos: int = monotonic_ns() if retry_count != 0 else call_start_nanos
-        prev: tuple[AttemptOutcome, ...] = previous_outcomes
         retry: Retry = Retry(
-            retry_count, call_start_nanos, before_attempt_nanos, before_attempt_nanos, idle_nanos, policy, log, prev, ctx
+            retry_count, call_start_nanos, before_attempt_nanos, before_attempt_nanos, idle_nanos, policy, log, ctx
         )
         try:
             if before_attempt is not before_attempt_noop:
@@ -483,9 +433,8 @@ async def call_with_retries_async(
                     await sleep(before_attempt_sleep_nanos, retry)  # e.g. wait due to rate limiting or internal backpressure
                 attempt_start_nanos: int = monotonic_ns()
                 idle_nanos += attempt_start_nanos - before_attempt_nanos
-                pol = policy
                 retry = Retry(
-                    retry_count, call_start_nanos, before_attempt_nanos, attempt_start_nanos, idle_nanos, pol, log, prev, ctx
+                    retry_count, call_start_nanos, before_attempt_nanos, attempt_start_nanos, idle_nanos, policy, log, ctx
                 )
             timing.on_before_attempt(retry)
             result: _T = await fn(retry)  # Call the target function and supply retry attempt number and other metadata
@@ -515,7 +464,6 @@ async def call_with_retries_async(
                     await sleep(sleep_nanos, retry)
                     idle_nanos += sleep_nanos
                     if not is_terminated(retry):
-                        previous_outcomes = _update_previous_outcomes(previous_outcomes, outcome, policy, retry)
                         del outcome  # help gc
                         retry_count += 1
                         continue  # continue retry loop with next attempt
@@ -707,9 +655,6 @@ class Retry(NamedTuple):
 
     log: logging.Logger | None
     """Logger that was passed into call_with_retries()."""
-
-    previous_outcomes: Sequence[AttemptOutcome]
-    """History/state of the N=max_previous_outcomes most recent outcomes for the current call_with_retries() invocation."""
 
     call_context: object
     """Context that was passed into call_with_retries(); passed by reference."""
@@ -1053,9 +998,6 @@ class RetryPolicy:
     reraise: bool = True
     """On exhaustion, the default (``True``) is to re-raise the underlying exception when present."""
 
-    max_previous_outcomes: int = 0
-    """Pass the N=max_previous_outcomes most recent AttemptOutcome objects to callbacks via Retry.previous_outcomes."""
-
     logconfig: RetryLogConfig = dataclasses.field(default=RetryLogConfig(), repr=False, compare=False)
     """Configures logging behavior."""
 
@@ -1076,7 +1018,6 @@ class RetryPolicy:
             timeout_secs=getattr(args, "retry_timeout_secs", 47),
             exponential_base=getattr(args, "retry_exponential_base", 2),
             reraise=getattr(args, "retry_reraise", True),
-            max_previous_outcomes=getattr(args, "retry_max_previous_outcomes", 0),
             logconfig=getattr(args, "retry_logconfig", RetryLogConfig()),
             timing=getattr(args, "retry_timing", RetryTiming()),
             context=getattr(args, "retry_context", None),
@@ -1109,7 +1050,6 @@ class RetryPolicy:
         object.__setattr__(self, "min_delay_nanos", min_delay_nanos)  # derived value
         object.__setattr__(self, "initial_max_delay_nanos", initial_max_delay_nanos)  # derived value
         object.__setattr__(self, "max_delay_nanos", max_delay_nanos)  # derived value
-        self._validate_min("max_previous_outcomes", self.max_previous_outcomes, 0)
         assert 0 <= self.min_delay_nanos <= self.initial_max_delay_nanos <= self.max_delay_nanos
         if type(self.reraise) is not bool:
             raise TypeError(f"{type(self).__name__}.reraise must be bool")

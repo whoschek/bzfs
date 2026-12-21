@@ -45,39 +45,35 @@ def suite() -> unittest.TestSuite:
 
 #############################################################################
 class TestCallWithRetriesBenchmark(unittest.TestCase):
-    def test_benchmark_r1k_n0_p0_s0(self) -> None:
-        self.benchmark(runs=1000, max_retries=0, max_previous_outcomes=0, success_on=0)
+    def test_benchmark_r1k_n0_s0(self) -> None:
+        self.benchmark(runs=1000, max_retries=0, success_on=0)
 
-    def test_benchmark_r1k_n1_p0_s1(self) -> None:
-        self.benchmark(runs=1000, max_retries=1, max_previous_outcomes=0, success_on=1)
+    def test_benchmark_r1k_n1_s1(self) -> None:
+        self.benchmark(runs=1000, max_retries=1, success_on=1)
 
-    def test_benchmark_r1k_n2_p0_s2(self) -> None:
-        self.benchmark(runs=1000, max_retries=2, max_previous_outcomes=0, success_on=2)
+    def test_benchmark_r1k_n2_s2(self) -> None:
+        self.benchmark(runs=1000, max_retries=2, success_on=2)
 
-    def test_benchmark_r1k_n1_p1_s1(self) -> None:
-        self.benchmark(runs=1000, max_retries=1, max_previous_outcomes=1, success_on=1)
+    def test_benchmark_r1k_n0_sinf(self) -> None:
+        self.benchmark(runs=1000, max_retries=0)
 
-    def test_benchmark_r1k_n0_p0_sinf(self) -> None:
-        self.benchmark(runs=1000, max_retries=0, max_previous_outcomes=0)
+    def test_benchmark_r1k_n1_sinf(self) -> None:
+        self.benchmark(runs=1000, max_retries=1)
 
-    def test_benchmark_r1k_n1_p0_sinf(self) -> None:
-        self.benchmark(runs=1000, max_retries=1, max_previous_outcomes=0)
+    def test_benchmark_r1k_n2_sinf(self) -> None:
+        self.benchmark(runs=1000, max_retries=2)
 
-    def test_benchmark_r1k_n2_p0_sinf(self) -> None:
-        self.benchmark(runs=1000, max_retries=2, max_previous_outcomes=0)
-
-    def test_benchmark_r1k_n5_p0_sinf(self) -> None:
-        self.benchmark(runs=1000, max_retries=5, max_previous_outcomes=0)
+    def test_benchmark_r1k_n5_sinf(self) -> None:
+        self.benchmark(runs=1000, max_retries=5)
 
     @unittest.skip("benchmark; enable for performance comparison")
-    def test_xbenchmark_r100k_n1_p1_sinf(self) -> None:
-        self.benchmark(runs=100_000, max_retries=1, max_previous_outcomes=1)
+    def test_xbenchmark_r100k_n1_sinf(self) -> None:
+        self.benchmark(runs=100_000, max_retries=1)
 
     def benchmark(
         self,
         runs: int,
         max_retries: int,
-        max_previous_outcomes: int = 0,
         success_on: int = 1_000_000_000,
     ) -> None:
         retry_policy = RetryPolicy(
@@ -86,7 +82,6 @@ class TestCallWithRetriesBenchmark(unittest.TestCase):
             initial_max_delay_secs=0,
             max_delay_secs=0,
             timeout_secs=1000,
-            max_previous_outcomes=max_previous_outcomes,
             reraise=False,
         )
         retry_policy = retry_policy.copy(timing=retry_policy.timing.copy(on_before_attempt=lambda retry: None))
@@ -129,7 +124,6 @@ class TestCallWithRetriesBenchmark(unittest.TestCase):
             f"runs={runs}, "
             f"max_retries={max_retries}, "
             f"success_on={success_on}, "
-            f"max_previous_outcomes={max_previous_outcomes}, "
             f"runs/sec={runs_per_sec:.0f}, "
             f"iters/sec={iters_per_sec:.0f}, "
             f"elapsed={elapsed_secs:.3f}s"
@@ -146,56 +140,43 @@ class TestTenacityBenchmark(unittest.TestCase):
     Design: Mirror `TestCallWithRetriesBenchmark` scenarios for comparability.
     """
 
-    def test_benchmark_r1k_n0_p0_s0(self) -> None:
-        self.benchmark(runs=1000, max_retries=0, max_previous_outcomes=0, success_on=0)
+    def test_benchmark_r1k_n0_s0(self) -> None:
+        self.benchmark(runs=1000, max_retries=0, success_on=0)
 
-    def test_benchmark_r1k_n1_p0_s1(self) -> None:
-        self.benchmark(runs=1000, max_retries=1, max_previous_outcomes=0, success_on=1)
+    def test_benchmark_r1k_n1_s1(self) -> None:
+        self.benchmark(runs=1000, max_retries=1, success_on=1)
 
-    def test_benchmark_r1k_n2_p0_s2(self) -> None:
-        self.benchmark(runs=1000, max_retries=2, max_previous_outcomes=0, success_on=2)
+    def test_benchmark_r1k_n2_s2(self) -> None:
+        self.benchmark(runs=1000, max_retries=2, success_on=2)
 
-    def test_benchmark_r1k_n1_p1_s1(self) -> None:
-        self.benchmark(runs=1000, max_retries=1, max_previous_outcomes=1, success_on=1)
+    def test_benchmark_r1k_n0_sinf(self) -> None:
+        self.benchmark(runs=1000, max_retries=0)
 
-    def test_benchmark_r1k_n0_p0_sinf(self) -> None:
-        self.benchmark(runs=1000, max_retries=0, max_previous_outcomes=0)
+    def test_benchmark_r1k_n1_sinf(self) -> None:
+        self.benchmark(runs=1000, max_retries=1)
 
-    def test_benchmark_r1k_n1_p0_sinf(self) -> None:
-        self.benchmark(runs=1000, max_retries=1, max_previous_outcomes=0)
+    def test_benchmark_r1k_n2_sinf(self) -> None:
+        self.benchmark(runs=1000, max_retries=2)
 
-    def test_benchmark_r1k_n2_p0_sinf(self) -> None:
-        self.benchmark(runs=1000, max_retries=2, max_previous_outcomes=0)
-
-    def test_benchmark_r1k_n5_p0_sinf(self) -> None:
-        self.benchmark(runs=1000, max_retries=5, max_previous_outcomes=0)
+    def test_benchmark_r1k_n5_sinf(self) -> None:
+        self.benchmark(runs=1000, max_retries=5)
 
     @unittest.skip("benchmark; enable for performance comparison")
-    def test_xbenchmark_r100k_n1_p1_sinf(self) -> None:
-        self.benchmark(runs=100_000, max_retries=1, max_previous_outcomes=1)
+    def test_xbenchmark_r100k_n1_sinf(self) -> None:
+        self.benchmark(runs=100_000, max_retries=1)
 
     def benchmark(
         self,
         runs: int,
         max_retries: int,
-        max_previous_outcomes: int = 0,
         success_on: int = 1_000_000_000,
     ) -> None:
         import tenacity  # type: ignore[import-not-found]
-
-        previous_outcomes: tuple[object, ...] = ()
-
-        def before_sleep(retry_state: Any) -> None:
-            nonlocal previous_outcomes
-            previous_outcomes = previous_outcomes[len(previous_outcomes) - max_previous_outcomes + 1 :] + (
-                retry_state.outcome,
-            )
 
         retrying = tenacity.Retrying(
             retry=tenacity.retry_if_exception_type(RetryableError),
             stop=tenacity.stop_after_attempt(101),
             wait=tenacity.wait_none(),
-            before_sleep=before_sleep if max_previous_outcomes > 0 else None,
             reraise=False,
         )
         iters = 0
@@ -208,7 +189,6 @@ class TestTenacityBenchmark(unittest.TestCase):
                 return
             raise RetryableError("fail")
 
-        previous_outcomes = ()
         try:  # warmup
             retrying(fn)
         except tenacity.RetryError:
@@ -218,7 +198,6 @@ class TestTenacityBenchmark(unittest.TestCase):
             retry=tenacity.retry_if_exception_type(RetryableError),
             stop=tenacity.stop_after_attempt(max_retries + 1),
             wait=tenacity.wait_none(),
-            before_sleep=before_sleep if max_previous_outcomes > 0 else None,
             reraise=False,
         )
 
@@ -234,7 +213,6 @@ class TestTenacityBenchmark(unittest.TestCase):
         iters = 0
         start = time.perf_counter()
         for _ in range(runs):
-            previous_outcomes = ()
             try:
                 retrying(fn)
             except tenacity.RetryError:
@@ -248,7 +226,6 @@ class TestTenacityBenchmark(unittest.TestCase):
             f"runs={runs}, "
             f"max_retries={max_retries}, "
             f"success_on={success_on}, "
-            f"max_previous_outcomes={max_previous_outcomes}, "
             f"runs/sec={runs_per_sec:.0f}, "
             f"iters/sec={iters_per_sec:.0f}, "
             f"elapsed={elapsed_secs:.3f}s"

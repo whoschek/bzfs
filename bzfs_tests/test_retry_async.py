@@ -130,7 +130,6 @@ class TestAsyncCallWithRetries(unittest.IsolatedAsyncioTestCase):
             idle_nanos=0,
             policy=RetryPolicy.no_retries().copy(timing=timing),
             log=None,
-            previous_outcomes=(),
             call_context=None,
         )
         with patch("asyncio.sleep", new=AsyncMock()) as mock_sleep:
@@ -383,7 +382,8 @@ class TestAsyncCallWithRetries(unittest.IsolatedAsyncioTestCase):
         outcome = MagicMock(spec=AttemptOutcome)
         keep_going = AsyncMock(return_value=None)
         skipped = MagicMock()
-        giveup = any_giveup_async(iter([keep_going, lambda _: "", skipped]))
+        handlers: list[Callable[[AttemptOutcome], object]] = [keep_going, lambda _: "", skipped]
+        giveup = any_giveup_async(iter(handlers))
         self.assertEqual("", await giveup(outcome))
         keep_going.assert_awaited_once_with(outcome)
         self.assertEqual("", await giveup(outcome))
@@ -784,95 +784,6 @@ class TestAsyncCallWithRetries(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([(11, 0)], sleeps)
         self.assertEqual([(0, 0), (1, 11)], retry_idle_nanos)
 
-    async def test_call_with_retries_async_max_previous_outcomes_1(self) -> None:
-        """Ensures Retry.previous_outcomes retains only the most recent AttemptOutcome object."""
-        retry_policy = RetryPolicy(
-            max_retries=3,
-            min_delay_secs=0,
-            initial_max_delay_secs=0,
-            max_delay_secs=0,
-            timeout_secs=1,
-            max_previous_outcomes=1,
-        )
-        history_counts_per_attempt: list[list[int]] = []
-        nested_history_sizes_per_attempt: list[list[int]] = []
-
-        async def sleep_async(sleep_nanos: int, _retry: Retry) -> None:
-            self.assertEqual(0, sleep_nanos)
-
-        retry_policy = retry_policy.copy(timing=RetryTiming().copy(sleep_async=sleep_async))
-
-        async def fn(retry: Retry) -> str:
-            history_counts_per_attempt.append([outcome.retry.count for outcome in retry.previous_outcomes])
-            nested_history_sizes_per_attempt.append(
-                [len(outcome.retry.previous_outcomes) for outcome in retry.previous_outcomes]
-            )
-            for outcome in retry.previous_outcomes:
-                self.assertEqual((), outcome.retry.previous_outcomes)
-            if retry.count < 2:
-                raise RetryableError("fail", retry_immediately_once=(retry.count == 0)) from ValueError("boom")
-            return "ok"
-
-        self.assertEqual("ok", await call_with_retries_async(fn, policy=retry_policy, log=None))
-        self.assertEqual([[], [0], [1]], history_counts_per_attempt)
-        self.assertEqual([[], [0], [0]], nested_history_sizes_per_attempt)
-
-    async def test_call_with_retries_async_max_previous_outcomes_2(self) -> None:
-        """Ensures Retry.previous_outcomes retains the last 2 AttemptOutcome objects."""
-        retry_policy = RetryPolicy(
-            max_retries=3,
-            min_delay_secs=0,
-            initial_max_delay_secs=0,
-            max_delay_secs=0,
-            timeout_secs=1,
-            max_previous_outcomes=2,
-        )
-        history_counts_per_attempt: list[list[int]] = []
-
-        async def sleep_async(sleep_nanos: int, _retry: Retry) -> None:
-            self.assertEqual(0, sleep_nanos)
-
-        retry_policy = retry_policy.copy(timing=RetryTiming().copy(sleep_async=sleep_async))
-
-        async def fn(retry: Retry) -> str:
-            history_counts_per_attempt.append([outcome.retry.count for outcome in retry.previous_outcomes])
-            if retry.count < 3:
-                raise RetryableError("fail", retry_immediately_once=(retry.count == 0)) from ValueError("boom")
-            return "ok"
-
-        self.assertEqual("ok", await call_with_retries_async(fn, policy=retry_policy, log=None))
-        self.assertEqual([[], [0], [0, 1], [1, 2]], history_counts_per_attempt)
-
-    async def test_call_with_retries_async_previous_outcomes_are_detached(self) -> None:
-        """Ensures Retry.previous_outcomes entries do not retain their own previous_outcomes history."""
-        retry_policy = RetryPolicy(
-            max_retries=4,
-            min_delay_secs=0,
-            initial_max_delay_secs=0,
-            max_delay_secs=0,
-            timeout_secs=1,
-            max_previous_outcomes=2,
-        )
-        nested_history_sizes_per_attempt: list[list[int]] = []
-
-        async def sleep_async(sleep_nanos: int, _retry: Retry) -> None:
-            self.assertEqual(0, sleep_nanos)
-
-        retry_policy = retry_policy.copy(timing=RetryTiming().copy(sleep_async=sleep_async))
-
-        async def fn(retry: Retry) -> str:
-            nested_history_sizes_per_attempt.append(
-                [len(outcome.retry.previous_outcomes) for outcome in retry.previous_outcomes]
-            )
-            for outcome in retry.previous_outcomes:
-                self.assertEqual((), outcome.retry.previous_outcomes)
-            if retry.count < 4:
-                raise RetryableError("fail", retry_immediately_once=(retry.count == 0)) from ValueError("boom")
-            return "ok"
-
-        self.assertEqual("ok", await call_with_retries_async(fn, policy=retry_policy, log=None))
-        self.assertEqual([[], [0], [0, 0], [0, 0], [0, 0]], nested_history_sizes_per_attempt)
-
     async def test_call_with_retries_async_after_attempt_success(self) -> None:
         """Ensures after_attempt is invoked for both retries and final success with correct flags."""
         retry_policy = RetryPolicy(
@@ -1227,7 +1138,6 @@ class TestAsyncCallWithRetries(unittest.IsolatedAsyncioTestCase):
             idle_nanos=0,
             policy=RetryPolicy.no_retries().copy(timing=timing),
             log=None,
-            previous_outcomes=(),
             call_context=None,
         )
         with patch("asyncio.sleep", new=AsyncMock()) as mock_sleep:
@@ -1246,7 +1156,6 @@ class TestAsyncCallWithRetries(unittest.IsolatedAsyncioTestCase):
             idle_nanos=0,
             policy=RetryPolicy.no_retries().copy(timing=timing),
             log=None,
-            previous_outcomes=(),
             call_context=None,
         )
         with (
@@ -1269,7 +1178,6 @@ class TestAsyncCallWithRetries(unittest.IsolatedAsyncioTestCase):
             idle_nanos=0,
             policy=RetryPolicy.no_retries().copy(timing=timing),
             log=None,
-            previous_outcomes=(),
             call_context=None,
         )
         self.assertTrue(timing.is_terminated(retry))
@@ -1292,7 +1200,6 @@ class TestAsyncCallWithRetries(unittest.IsolatedAsyncioTestCase):
             idle_nanos=0,
             policy=RetryPolicy.no_retries().copy(timing=timing),
             log=None,
-            previous_outcomes=(),
             call_context=None,
         )
 
@@ -1328,7 +1235,6 @@ class TestAsyncCallWithRetries(unittest.IsolatedAsyncioTestCase):
             idle_nanos=0,
             policy=RetryPolicy.no_retries().copy(timing=timing),
             log=None,
-            previous_outcomes=(),
             call_context=None,
         )
 
@@ -1357,7 +1263,6 @@ class TestAsyncCallWithRetries(unittest.IsolatedAsyncioTestCase):
             idle_nanos=0,
             policy=RetryPolicy.no_retries().copy(timing=roundtripped),
             log=None,
-            previous_outcomes=(),
             call_context=None,
         )
         self.assertFalse(roundtripped.is_terminated(retry))

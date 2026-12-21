@@ -748,7 +748,6 @@ class TestMiscBackoffStrategies(unittest.TestCase):
             idle_nanos=0,
             policy=policy,
             log=None,
-            previous_outcomes=(),
             call_context=None,
         )
         err = RetryableError("fail")
@@ -778,7 +777,6 @@ class TestMiscBackoffStrategies(unittest.TestCase):
             idle_nanos=0,
             policy=policy,
             log=None,
-            previous_outcomes=(),
             call_context=None,
         )
         err = RetryableError("fail")
@@ -810,7 +808,6 @@ class TestMiscBackoffStrategies(unittest.TestCase):
             idle_nanos=0,
             policy=policy,
             log=None,
-            previous_outcomes=(),
             call_context=None,
         )
         elapsed_nanos: int = policy.timeout_nanos - 300
@@ -850,7 +847,6 @@ class TestMiscBackoffStrategies(unittest.TestCase):
             idle_nanos=0,
             policy=policy,
             log=None,
-            previous_outcomes=(),
             call_context=None,
         )
         err = RetryableError("fail")
@@ -886,7 +882,6 @@ class TestMiscBackoffStrategies(unittest.TestCase):
             idle_nanos=0,
             policy=policy,
             log=None,
-            previous_outcomes=(),
             call_context=None,
         )
         err = RetryableError("fail")
@@ -959,7 +954,6 @@ class TestMiscBackoffStrategies(unittest.TestCase):
             idle_nanos=0,
             policy=policy,
             log=None,
-            previous_outcomes=(),
             call_context=None,
         )
         err = RetryableError("fail")
@@ -992,7 +986,6 @@ class TestMiscBackoffStrategies(unittest.TestCase):
             idle_nanos=0,
             policy=policy,
             log=None,
-            previous_outcomes=(),
             call_context=None,
         )
         err = RetryableError("fail")
@@ -1025,7 +1018,6 @@ class TestMiscBackoffStrategies(unittest.TestCase):
             idle_nanos=0,
             policy=policy,
             log=None,
-            previous_outcomes=(),
             call_context=None,
         )
         err = RetryableError("fail")
@@ -1054,7 +1046,6 @@ class TestMiscBackoffStrategies(unittest.TestCase):
             idle_nanos=0,
             policy=policy,
             log=None,
-            previous_outcomes=(),
             call_context=None,
         )
         try:
@@ -1081,7 +1072,6 @@ class TestMiscBackoffStrategies(unittest.TestCase):
             idle_nanos=0,
             policy=policy,
             log=None,
-            previous_outcomes=(),
             call_context=None,
         )
         err = RetryableError("fail")
