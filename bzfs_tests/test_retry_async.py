@@ -140,10 +140,10 @@ class TestAsyncCallWithRetries(unittest.IsolatedAsyncioTestCase):
     async def test_call_with_retries_async_success_retries_and_sleeps(self) -> None:
         retry_policy = RetryPolicy(
             max_retries=2,
-            min_sleep_secs=0.001,
-            initial_max_sleep_secs=0.001,
-            max_sleep_secs=0.001,
-            max_elapsed_secs=1,
+            min_delay_secs=0.001,
+            initial_max_delay_secs=0.001,
+            max_delay_secs=0.001,
+            timeout_secs=1,
         )
         expected_sleep_nanos: int = 1_000_000
         calls: list[int] = []
@@ -195,10 +195,10 @@ class TestAsyncCallWithRetries(unittest.IsolatedAsyncioTestCase):
         backoff_strategy = MagicMock(side_effect=AssertionError("backoff_strategy must not be called"))
         retry_policy = RetryPolicy(
             max_retries=1,
-            min_sleep_secs=0.001,
-            initial_max_sleep_secs=0.001,
-            max_sleep_secs=0.001,
-            max_elapsed_secs=10,
+            min_delay_secs=0.001,
+            initial_max_delay_secs=0.001,
+            max_delay_secs=0.001,
+            timeout_secs=10,
         )
         calls: list[int] = []
         events: list[AttemptOutcome] = []
@@ -240,7 +240,7 @@ class TestAsyncCallWithRetries(unittest.IsolatedAsyncioTestCase):
 
     async def test_call_with_retries_async_after_attempt_retryable_error_on_failure_aborts(self) -> None:
         """Ensures raising RetryableError from after_attempt() on failure aborts without additional retries."""
-        retry_policy = RetryPolicy(max_retries=3, min_sleep_secs=0, initial_max_sleep_secs=0, max_sleep_secs=0)
+        retry_policy = RetryPolicy(max_retries=3, min_delay_secs=0, initial_max_delay_secs=0, max_delay_secs=0)
         fn_calls: list[int] = []
         after_attempt_calls: list[int] = []
 
@@ -264,7 +264,7 @@ class TestAsyncCallWithRetries(unittest.IsolatedAsyncioTestCase):
 
     async def test_call_with_retries_async_awaits_async_after_attempt(self) -> None:
         """Ensures async after_attempt() is awaited for failed and successful attempts."""
-        retry_policy = RetryPolicy(max_retries=1, min_sleep_secs=0, initial_max_sleep_secs=0, max_sleep_secs=0)
+        retry_policy = RetryPolicy(max_retries=1, min_delay_secs=0, initial_max_delay_secs=0, max_delay_secs=0)
         events: list[tuple[bool, bool, int]] = []
 
         async def fn(retry: Retry) -> str:
@@ -300,7 +300,7 @@ class TestAsyncCallWithRetries(unittest.IsolatedAsyncioTestCase):
 
     async def test_call_with_retries_async_async_after_attempt_cancelled_error_propagates(self) -> None:
         """Ensures asyncio.CancelledError from async after_attempt() propagates without retrying."""
-        retry_policy = RetryPolicy(max_retries=3, min_sleep_secs=0, initial_max_sleep_secs=0, max_sleep_secs=0)
+        retry_policy = RetryPolicy(max_retries=3, min_delay_secs=0, initial_max_delay_secs=0, max_delay_secs=0)
         fn_calls: list[int] = []
         after_attempt_calls: list[int] = []
 
@@ -320,7 +320,7 @@ class TestAsyncCallWithRetries(unittest.IsolatedAsyncioTestCase):
 
     async def test_multi_after_attempt_async_runs_sync_and_async_handlers_in_order(self) -> None:
         """Ensures multi_after_attempt_async() awaits mixed sync and async handlers in order."""
-        retry_policy = RetryPolicy(max_retries=1, min_sleep_secs=0, initial_max_sleep_secs=0, max_sleep_secs=0)
+        retry_policy = RetryPolicy(max_retries=1, min_delay_secs=0, initial_max_delay_secs=0, max_delay_secs=0)
         events: list[tuple[str, bool, int]] = []
 
         async def fn(retry: Retry) -> str:
@@ -407,10 +407,10 @@ class TestAsyncCallWithRetries(unittest.IsolatedAsyncioTestCase):
         """Ensures giveup() stops retries immediately and custom after_attempt disables default logging."""
         retry_policy = RetryPolicy(
             max_retries=5,
-            min_sleep_secs=0,
-            initial_max_sleep_secs=0,
-            max_sleep_secs=0,
-            max_elapsed_secs=1,
+            min_delay_secs=0,
+            initial_max_delay_secs=0,
+            max_delay_secs=0,
+            timeout_secs=1,
         )
         mock_log = MagicMock(spec=logging.Logger)
         calls: list[int] = []
@@ -461,10 +461,10 @@ class TestAsyncCallWithRetries(unittest.IsolatedAsyncioTestCase):
         """Ensures before_attempt can delay an attempt without incrementing retry.count."""
         retry_policy = RetryPolicy(
             max_retries=0,
-            min_sleep_secs=0,
-            initial_max_sleep_secs=0,
-            max_sleep_secs=0,
-            max_elapsed_secs=10,
+            min_delay_secs=0,
+            initial_max_delay_secs=0,
+            max_delay_secs=0,
+            timeout_secs=10,
         )
         before_attempt_calls: list[int] = []
         sleeps: list[tuple[int, int]] = []
@@ -532,10 +532,10 @@ class TestAsyncCallWithRetries(unittest.IsolatedAsyncioTestCase):
         """Ensures async before_attempt() runs before each fn(retry) invocation, including retries."""
         retry_policy = RetryPolicy(
             max_retries=1,
-            min_sleep_secs=0,
-            initial_max_sleep_secs=0,
-            max_sleep_secs=0,
-            max_elapsed_secs=10,
+            min_delay_secs=0,
+            initial_max_delay_secs=0,
+            max_delay_secs=0,
+            timeout_secs=10,
         )
         before_attempt_calls: list[int] = []
         sleeps: list[int] = []
@@ -562,7 +562,7 @@ class TestAsyncCallWithRetries(unittest.IsolatedAsyncioTestCase):
             await call_with_retries_async(
                 fn,
                 policy=retry_policy,
-                backoff=lambda ctx: (0, ctx.curr_max_sleep_nanos),
+                backoff=lambda ctx: (0, ctx.curr_max_delay_nanos),
                 before_attempt=before_attempt,
                 log=None,
             ),
@@ -595,10 +595,10 @@ class TestAsyncCallWithRetries(unittest.IsolatedAsyncioTestCase):
         """Ensures before_attempt runs before each fn(retry) invocation, including retries."""
         retry_policy = RetryPolicy(
             max_retries=1,
-            min_sleep_secs=0,
-            initial_max_sleep_secs=0,
-            max_sleep_secs=0,
-            max_elapsed_secs=10,
+            min_delay_secs=0,
+            initial_max_delay_secs=0,
+            max_delay_secs=0,
+            timeout_secs=10,
         )
         before_attempt_calls: list[int] = []
         fn_calls: list[int] = []
@@ -625,7 +625,7 @@ class TestAsyncCallWithRetries(unittest.IsolatedAsyncioTestCase):
             await call_with_retries_async(
                 fn,
                 policy=retry_policy,
-                backoff=lambda ctx: (0, ctx.curr_max_sleep_nanos),
+                backoff=lambda ctx: (0, ctx.curr_max_delay_nanos),
                 before_attempt=before_attempt,
                 log=None,
             ),
@@ -753,10 +753,10 @@ class TestAsyncCallWithRetries(unittest.IsolatedAsyncioTestCase):
         """Ensures Retry.idle_nanos includes retry-loop sleep_nanos on subsequent async attempts."""
         retry_policy = RetryPolicy(
             max_retries=1,
-            min_sleep_secs=0,
-            initial_max_sleep_secs=0,
-            max_sleep_secs=0,
-            max_elapsed_secs=10,
+            min_delay_secs=0,
+            initial_max_delay_secs=0,
+            max_delay_secs=0,
+            timeout_secs=10,
         )
         sleeps: list[tuple[int, int]] = []
         retry_idle_nanos: list[tuple[int, int]] = []
@@ -777,7 +777,7 @@ class TestAsyncCallWithRetries(unittest.IsolatedAsyncioTestCase):
             await call_with_retries_async(
                 fn,
                 policy=retry_policy,
-                backoff=lambda ctx: (11, ctx.curr_max_sleep_nanos),
+                backoff=lambda ctx: (11, ctx.curr_max_delay_nanos),
                 log=None,
             ),
         )
@@ -788,10 +788,10 @@ class TestAsyncCallWithRetries(unittest.IsolatedAsyncioTestCase):
         """Ensures Retry.previous_outcomes retains only the most recent AttemptOutcome object."""
         retry_policy = RetryPolicy(
             max_retries=3,
-            min_sleep_secs=0,
-            initial_max_sleep_secs=0,
-            max_sleep_secs=0,
-            max_elapsed_secs=1,
+            min_delay_secs=0,
+            initial_max_delay_secs=0,
+            max_delay_secs=0,
+            timeout_secs=1,
             max_previous_outcomes=1,
         )
         history_counts_per_attempt: list[list[int]] = []
@@ -821,10 +821,10 @@ class TestAsyncCallWithRetries(unittest.IsolatedAsyncioTestCase):
         """Ensures Retry.previous_outcomes retains the last 2 AttemptOutcome objects."""
         retry_policy = RetryPolicy(
             max_retries=3,
-            min_sleep_secs=0,
-            initial_max_sleep_secs=0,
-            max_sleep_secs=0,
-            max_elapsed_secs=1,
+            min_delay_secs=0,
+            initial_max_delay_secs=0,
+            max_delay_secs=0,
+            timeout_secs=1,
             max_previous_outcomes=2,
         )
         history_counts_per_attempt: list[list[int]] = []
@@ -847,10 +847,10 @@ class TestAsyncCallWithRetries(unittest.IsolatedAsyncioTestCase):
         """Ensures Retry.previous_outcomes entries do not retain their own previous_outcomes history."""
         retry_policy = RetryPolicy(
             max_retries=4,
-            min_sleep_secs=0,
-            initial_max_sleep_secs=0,
-            max_sleep_secs=0,
-            max_elapsed_secs=1,
+            min_delay_secs=0,
+            initial_max_delay_secs=0,
+            max_delay_secs=0,
+            timeout_secs=1,
             max_previous_outcomes=2,
         )
         nested_history_sizes_per_attempt: list[list[int]] = []
@@ -877,10 +877,10 @@ class TestAsyncCallWithRetries(unittest.IsolatedAsyncioTestCase):
         """Ensures after_attempt is invoked for both retries and final success with correct flags."""
         retry_policy = RetryPolicy(
             max_retries=3,
-            min_sleep_secs=0,
-            initial_max_sleep_secs=0,
-            max_sleep_secs=0,
-            max_elapsed_secs=10,
+            min_delay_secs=0,
+            initial_max_delay_secs=0,
+            max_delay_secs=0,
+            timeout_secs=10,
         )
         events: list[AttemptOutcome] = []
 
@@ -932,10 +932,10 @@ class TestAsyncCallWithRetries(unittest.IsolatedAsyncioTestCase):
         """Ensures after_attempt is invoked with is_exhausted when retries are exhausted."""
         retry_policy = RetryPolicy(
             max_retries=1,
-            min_sleep_secs=0,
-            initial_max_sleep_secs=0,
-            max_sleep_secs=0,
-            max_elapsed_secs=1,
+            min_delay_secs=0,
+            initial_max_delay_secs=0,
+            max_delay_secs=0,
+            timeout_secs=1,
         )
         events: list[AttemptOutcome] = []
 
@@ -966,10 +966,10 @@ class TestAsyncCallWithRetries(unittest.IsolatedAsyncioTestCase):
         """Ensures termination between after_attempt() and the next-attempt continue stops retries."""
         retry_policy = RetryPolicy(
             max_retries=3,
-            min_sleep_secs=0,
-            initial_max_sleep_secs=0,
-            max_sleep_secs=0,
-            max_elapsed_secs=10,
+            min_delay_secs=0,
+            initial_max_delay_secs=0,
+            max_delay_secs=0,
+            timeout_secs=10,
         )
         calls: list[int] = []
         events: list[AttemptOutcome] = []
@@ -993,7 +993,7 @@ class TestAsyncCallWithRetries(unittest.IsolatedAsyncioTestCase):
         actual = await call_with_retries_async(
             fn,
             policy=retry_policy,
-            backoff=lambda ctx: (0, ctx.curr_max_sleep_nanos),
+            backoff=lambda ctx: (0, ctx.curr_max_delay_nanos),
             after_attempt=after_attempt,
             on_exhaustion=lambda _outcome: "exhausted",
             log=None,
@@ -1024,7 +1024,7 @@ class TestAsyncCallWithRetries(unittest.IsolatedAsyncioTestCase):
         except KeyError:
             caught: TimeoutError | None = None  # assertRaises strips the traceback.
             try:
-                await call_with_retries_async(fn, RetryPolicy(max_retries=1, max_sleep_secs=0))
+                await call_with_retries_async(fn, RetryPolicy(max_retries=1, max_delay_secs=0))
             except TimeoutError as exc:
                 caught = exc
             self.assertIs(caller_error, sys.exc_info()[1])
@@ -1065,10 +1065,10 @@ class TestAsyncCallWithRetries(unittest.IsolatedAsyncioTestCase):
         """Ensures on_retryable_error runs once for each RetryableError raised by fn()."""
         retry_policy = RetryPolicy(
             max_retries=1,
-            min_sleep_secs=0,
-            initial_max_sleep_secs=0,
-            max_sleep_secs=0,
-            max_elapsed_secs=10,
+            min_delay_secs=0,
+            initial_max_delay_secs=0,
+            max_delay_secs=0,
+            timeout_secs=10,
             reraise=False,
         )
         seen_counts: list[int] = []
@@ -1096,10 +1096,10 @@ class TestAsyncCallWithRetries(unittest.IsolatedAsyncioTestCase):
         """Ensures async on_retryable_error runs once for each RetryableError raised by fn()."""
         retry_policy = RetryPolicy(
             max_retries=1,
-            min_sleep_secs=0,
-            initial_max_sleep_secs=0,
-            max_sleep_secs=0,
-            max_elapsed_secs=10,
+            min_delay_secs=0,
+            initial_max_delay_secs=0,
+            max_delay_secs=0,
+            timeout_secs=10,
             reraise=False,
         )
         seen_counts: list[int] = []
@@ -1139,10 +1139,10 @@ class TestAsyncCallWithRetries(unittest.IsolatedAsyncioTestCase):
         mock_sleep_async = AsyncMock(side_effect=AssertionError("sleep_async must not be called"))
         retry_policy = RetryPolicy(
             max_retries=10,
-            min_sleep_secs=0.001,
-            initial_max_sleep_secs=0.001,
-            max_sleep_secs=0.001,
-            max_elapsed_secs=10,
+            min_delay_secs=0.001,
+            initial_max_delay_secs=0.001,
+            max_delay_secs=0.001,
+            timeout_secs=10,
         ).copy(timing=RetryTiming().copy(sleep_async=mock_sleep_async))
 
         with self.assertRaises(asyncio.CancelledError):
@@ -1377,7 +1377,7 @@ class TestAsyncRetryTemplateCall(unittest.IsolatedAsyncioTestCase):
             return retry.call_context
 
         template: AsyncRetryTemplate[object] = AsyncRetryTemplate(
-            policy=RetryPolicy(max_retries=1, max_sleep_secs=0),
+            policy=RetryPolicy(max_retries=1, max_delay_secs=0),
             call_context="replicate",
             after_attempt=lambda outcome: seen.append(outcome.retry.call_context),
         )
@@ -1405,10 +1405,10 @@ class TestAsyncRetryTemplateCall(unittest.IsolatedAsyncioTestCase):
 
         retry_policy = RetryPolicy(
             max_retries=1,
-            min_sleep_secs=0,
-            initial_max_sleep_secs=0,
-            max_sleep_secs=0,
-            max_elapsed_secs=1,
+            min_delay_secs=0,
+            initial_max_delay_secs=0,
+            max_delay_secs=0,
+            timeout_secs=1,
         )
         after_attempts: list[bool] = []
 
@@ -1482,10 +1482,10 @@ class TestAsyncRetryTemplateCall(unittest.IsolatedAsyncioTestCase):
         """Ensures AsyncRetryTemplate awaits async on_retryable_error defaults and overrides."""
         retry_policy = RetryPolicy(
             max_retries=1,
-            min_sleep_secs=0,
-            initial_max_sleep_secs=0,
-            max_sleep_secs=0,
-            max_elapsed_secs=10,
+            min_delay_secs=0,
+            initial_max_delay_secs=0,
+            max_delay_secs=0,
+            timeout_secs=10,
             reraise=False,
         )
         template_counts: list[int] = []
@@ -1534,10 +1534,10 @@ class TestAsyncRetryTemplateWraps(unittest.IsolatedAsyncioTestCase):
 
         retry_policy = RetryPolicy(
             max_retries=1,
-            min_sleep_secs=0,
-            initial_max_sleep_secs=0,
-            max_sleep_secs=0,
-            max_elapsed_secs=1,
+            min_delay_secs=0,
+            initial_max_delay_secs=0,
+            max_delay_secs=0,
+            timeout_secs=1,
         )
         template: AsyncRetryTemplate = AsyncRetryTemplate(policy=retry_policy, log=None)
         wrapped: Callable[[int], Awaitable[int]] = template.wraps(fn)
@@ -1564,10 +1564,10 @@ class TestAsyncRetryTemplateWraps(unittest.IsolatedAsyncioTestCase):
 
         retry_policy = RetryPolicy(
             max_retries=1,
-            min_sleep_secs=0,
-            initial_max_sleep_secs=0,
-            max_sleep_secs=0,
-            max_elapsed_secs=1,
+            min_delay_secs=0,
+            initial_max_delay_secs=0,
+            max_delay_secs=0,
+            timeout_secs=1,
         )
         template: AsyncRetryTemplate = AsyncRetryTemplate(policy=retry_policy, log=None)
         wrapped: Callable[[int], Awaitable[int]] = template.wraps(fn)
@@ -1595,10 +1595,10 @@ class TestAsyncRetryTemplateWraps(unittest.IsolatedAsyncioTestCase):
 
         retry_policy = RetryPolicy(
             max_retries=1,
-            min_sleep_secs=0,
-            initial_max_sleep_secs=0,
-            max_sleep_secs=0,
-            max_elapsed_secs=1,
+            min_delay_secs=0,
+            initial_max_delay_secs=0,
+            max_delay_secs=0,
+            timeout_secs=1,
         )
         template: AsyncRetryTemplate[int] = AsyncRetryTemplate(policy=retry_policy, log=None)
         wrapped: Callable[[int], Awaitable[int]] = template.wraps(MyAsyncCallable())
@@ -1626,10 +1626,10 @@ class TestAsyncRetryTemplateWraps(unittest.IsolatedAsyncioTestCase):
 
         retry_policy = RetryPolicy(
             max_retries=1,
-            min_sleep_secs=0,
-            initial_max_sleep_secs=0,
-            max_sleep_secs=0,
-            max_elapsed_secs=1,
+            min_delay_secs=0,
+            initial_max_delay_secs=0,
+            max_delay_secs=0,
+            timeout_secs=1,
         )
         template: AsyncRetryTemplate = AsyncRetryTemplate(policy=retry_policy, log=None)
         wrapped: Callable[[], Awaitable[int]] = template.wraps(functools.partial(MyAsyncCallable(), 5))
@@ -1653,10 +1653,10 @@ class TestAsyncRetryTemplateWraps(unittest.IsolatedAsyncioTestCase):
 
         retry_policy = RetryPolicy(
             max_retries=1,
-            min_sleep_secs=0,
-            initial_max_sleep_secs=0,
-            max_sleep_secs=0,
-            max_elapsed_secs=1,
+            min_delay_secs=0,
+            initial_max_delay_secs=0,
+            max_delay_secs=0,
+            timeout_secs=1,
         )
         template: AsyncRetryTemplate = AsyncRetryTemplate(policy=retry_policy, log=None)
         wrapped: Callable[[], Awaitable[int]] = template.wraps(functools.partial(fn, 5))

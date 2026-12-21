@@ -993,6 +993,23 @@ class TestParseDatasetLocator(AbstractTestCase):
 
 #############################################################################
 class TestArgumentParser(AbstractTestCase):
+    def test_retry_policy_timing_options(self) -> None:
+        """Check that the CLI passes its own defaults and explicit timing options through to the retry policy."""
+        parser = bzfs.argument_parser()
+        options = [
+            "--retry-min-sleep-secs=0.25",
+            "--retry-initial-max-sleep-secs=1",
+            "--retry-max-sleep-secs=2",
+            "--retry-max-elapsed-secs=3",
+        ]
+        for flags, expected in (([], (0, 0.125, 300, 3600)), (options, (0.25, 1, 2, 3))):
+            with self.subTest(flags=flags):
+                policy = RetryPolicy.from_namespace(parser.parse_args(["src", "dst", *flags]))
+                self.assertEqual(
+                    expected,
+                    (policy.min_delay_secs, policy.initial_max_delay_secs, policy.max_delay_secs, policy.timeout_secs),
+                )
+
     def test_help(self) -> None:
         parser = bzfs.argument_parser()
         with self.assertRaises(SystemExit) as e, suppress_output():

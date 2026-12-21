@@ -36,10 +36,10 @@ try:
     job = create_simple_minijob()
     retry_policy = RetryPolicy(
         max_retries=10,
-        min_sleep_secs=0,
-        initial_max_sleep_secs=0.125,
-        max_sleep_secs=10,
-        max_elapsed_secs=60,
+        min_delay_secs=0,
+        initial_max_delay_secs=0.125,
+        max_delay_secs=10,
+        timeout_secs=60,
     )
 
     def run_cmd(retry: Retry) -> str:

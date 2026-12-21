@@ -82,10 +82,10 @@ class TestCallWithRetriesBenchmark(unittest.TestCase):
     ) -> None:
         retry_policy = RetryPolicy(
             max_retries=max_retries,
-            min_sleep_secs=0,
-            initial_max_sleep_secs=0,
-            max_sleep_secs=0,
-            max_elapsed_secs=1000,
+            min_delay_secs=0,
+            initial_max_delay_secs=0,
+            max_delay_secs=0,
+            timeout_secs=1000,
             max_previous_outcomes=max_previous_outcomes,
             reraise=False,
         )

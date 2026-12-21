@@ -88,10 +88,10 @@ def decorrelated_jitter_backoff_strategy(context: BackoffContext) -> tuple[int, 
     """Decorrelated-jitter picks random sleep in [base, prev*3] with cap; next state is sleep."""
     retry: Retry = context.retry
     policy: RetryPolicy = retry.policy
-    prev_sleep_nanos: int = policy.min_sleep_nanos if retry.count <= 0 else context.curr_max_sleep_nanos
-    upper_bound: int = max(prev_sleep_nanos * 3, policy.min_sleep_nanos)
-    sample: int = context.rng.randint(policy.min_sleep_nanos, upper_bound)
-    sleep_nanos: int = min(policy.max_sleep_nanos, sample)
+    prev_sleep_nanos: int = policy.min_delay_nanos if retry.count <= 0 else context.curr_max_delay_nanos
+    upper_bound: int = max(prev_sleep_nanos * 3, policy.min_delay_nanos)
+    sample: int = context.rng.randint(policy.min_delay_nanos, upper_bound)
+    sleep_nanos: int = min(policy.max_delay_nanos, sample)
     return sleep_nanos, sleep_nanos
 
 
@@ -100,7 +100,7 @@ def backoff_from_retryable_error(retry_after: Callable[[RetryableError], int]) -
 
     def _strategy(context: BackoffContext) -> tuple[int, int]:
         sleep_nanos: int = retry_after(context.retryable_error)
-        return max(0, sleep_nanos), context.curr_max_sleep_nanos
+        return max(0, sleep_nanos), context.curr_max_delay_nanos
 
     return _strategy
 
@@ -112,11 +112,11 @@ def retry_after_or_fallback_strategy(
     ),
     fallback: BackoffStrategy = full_jitter_backoff_strategy,
     max_jitter_nanos: int = 100 * 1_000_000,  # 100ms
-    honor_max_elapsed_secs: bool = True,
+    honor_timeout_secs: bool = True,
 ) -> BackoffStrategy:
     """Returns an (immutable) BackoffStrategy that honors RetryableError.retry_after_nanos if present (or the result of a
     custom ``retry_after`` callback), else delegates to fallback strategy. When retry_after_nanos is present, adds a random
-    value in [0, max_jitter_nanos] as jitter. honor_max_elapsed_secs clamps the final result.
+    value in [0, max_jitter_nanos] as jitter. honor_timeout_secs clamps the final result.
 
     Interprets RetryableError.retry_after_nanos as a relative sleep duration (in nanoseconds) before the next attempt.
 
@@ -125,19 +125,19 @@ def retry_after_or_fallback_strategy(
     max_jitter_nanos = max(0, max_jitter_nanos)
 
     def _strategy(context: BackoffContext) -> tuple[int, int]:
-        curr_max_sleep_nanos: int = context.curr_max_sleep_nanos
+        curr_max_delay_nanos: int = context.curr_max_delay_nanos
         retry_after_nanos: int | None = retry_after(context)
         if retry_after_nanos is None:
-            sleep_nanos, curr_max_sleep_nanos = fallback(context)
+            sleep_nanos, curr_max_delay_nanos = fallback(context)
         else:
             retry_after_nanos = max(0, retry_after_nanos)
-            retry_after_nanos = max(retry_after_nanos, context.retry.policy.min_sleep_nanos)
+            retry_after_nanos = max(retry_after_nanos, context.retry.policy.min_delay_nanos)
             retry_after_nanos += context.rng.randint(0, max_jitter_nanos)
             sleep_nanos = retry_after_nanos
-        if honor_max_elapsed_secs:
-            remaining_nanos: int = max(0, context.retry.policy.max_elapsed_nanos - context.elapsed_nanos - 1)
+        if honor_timeout_secs:
+            remaining_nanos: int = max(0, context.retry.policy.timeout_nanos - context.elapsed_nanos - 1)
             sleep_nanos = min(sleep_nanos, remaining_nanos)
-        return sleep_nanos, curr_max_sleep_nanos
+        return sleep_nanos, curr_max_delay_nanos
 
     return _strategy
 
@@ -149,12 +149,12 @@ def retry_after_backoff_strategy(
     ),
     delegate: BackoffStrategy = full_jitter_backoff_strategy,
     max_jitter_nanos: int = 100 * 1_000_000,  # 100ms
-    honor_max_elapsed_secs: bool = True,
+    honor_timeout_secs: bool = True,
 ) -> BackoffStrategy:
     """Returns an (immutable) BackoffStrategy that combines RetryableError.retry_after_nanos if present (or the result of a
     custom ``retry_after`` callback), and a delegate strategy; the combined sleep duration is the maximum of the delegate's
     sleep duration and retry_after_nanos (after applying jitter). When retry_after_nanos is present, adds a random value in
-    [0, max_jitter_nanos] as jitter. honor_max_elapsed_secs clamps the final result.
+    [0, max_jitter_nanos] as jitter. honor_timeout_secs clamps the final result.
 
     Interprets RetryableError.retry_after_nanos as a relative sleep duration (in nanoseconds) before the next attempt.
     """
@@ -162,17 +162,17 @@ def retry_after_backoff_strategy(
 
     def _strategy(context: BackoffContext) -> tuple[int, int]:
         sleep_nanos: int
-        sleep_nanos, curr_max_sleep_nanos = delegate(context)
+        sleep_nanos, curr_max_delay_nanos = delegate(context)
         retry_after_nanos: int | None = retry_after(context)
         if retry_after_nanos is not None:
             retry_after_nanos = max(0, retry_after_nanos)
-            retry_after_nanos = max(retry_after_nanos, context.retry.policy.min_sleep_nanos)
+            retry_after_nanos = max(retry_after_nanos, context.retry.policy.min_delay_nanos)
             retry_after_nanos += context.rng.randint(0, max_jitter_nanos)
             sleep_nanos = max(sleep_nanos, retry_after_nanos)
-        if honor_max_elapsed_secs:
-            remaining_nanos: int = max(0, context.retry.policy.max_elapsed_nanos - context.elapsed_nanos - 1)
+        if honor_timeout_secs:
+            remaining_nanos: int = max(0, context.retry.policy.timeout_nanos - context.elapsed_nanos - 1)
             sleep_nanos = min(sleep_nanos, remaining_nanos)
-        return sleep_nanos, curr_max_sleep_nanos
+        return sleep_nanos, curr_max_delay_nanos
 
     return _strategy
 
@@ -186,29 +186,29 @@ def jitter_backoff_strategy(
     max_jitter_nanos = max(0, max_jitter_nanos)
 
     def _strategy(context: BackoffContext) -> tuple[int, int]:
-        sleep_nanos, curr_max_sleep_nanos = delegate(context)
+        sleep_nanos, curr_max_delay_nanos = delegate(context)
         sleep_nanos += context.rng.randint(0, max_jitter_nanos)
-        return sleep_nanos, curr_max_sleep_nanos
+        return sleep_nanos, curr_max_delay_nanos
 
     return _strategy
 
 
 def max_elapsed_backoff_strategy(delegate: BackoffStrategy = full_jitter_backoff_strategy) -> BackoffStrategy:
-    """Returns an immutable BackoffStrategy that delegates to another strategy, and honors retry.policy.max_elapsed_secs."""
+    """Returns an immutable BackoffStrategy that delegates to another strategy, and honors retry.policy.timeout_secs."""
 
     def _strategy(context: BackoffContext) -> tuple[int, int]:
-        sleep_nanos, curr_max_sleep_nanos = delegate(context)
-        remaining_nanos: int = max(0, context.retry.policy.max_elapsed_nanos - context.elapsed_nanos - 1)
+        sleep_nanos, curr_max_delay_nanos = delegate(context)
+        remaining_nanos: int = max(0, context.retry.policy.timeout_nanos - context.elapsed_nanos - 1)
         sleep_nanos = min(sleep_nanos, remaining_nanos)
-        return sleep_nanos, curr_max_sleep_nanos
+        return sleep_nanos, curr_max_delay_nanos
 
     return _strategy
 
 
 def random_backoff_strategy(context: BackoffContext) -> tuple[int, int]:
     policy: RetryPolicy = context.retry.policy
-    sleep_nanos: int = context.rng.randint(policy.min_sleep_nanos, policy.max_sleep_nanos)
-    return sleep_nanos, context.curr_max_sleep_nanos
+    sleep_nanos: int = context.rng.randint(policy.min_delay_nanos, policy.max_delay_nanos)
+    return sleep_nanos, context.curr_max_delay_nanos
 
 
 def fixed_backoff_strategy(sleep_nanos: int) -> BackoffStrategy:
@@ -216,7 +216,7 @@ def fixed_backoff_strategy(sleep_nanos: int) -> BackoffStrategy:
     sleep_nanos = max(0, sleep_nanos)
 
     def _strategy(context: BackoffContext) -> tuple[int, int]:
-        return sleep_nanos, context.curr_max_sleep_nanos
+        return sleep_nanos, context.curr_max_delay_nanos
 
     return _strategy
 
@@ -225,16 +225,16 @@ def linear_backoff_strategy(
     *,
     start_sleep_nanos: int = 85 * 1_000_000,  # 85ms
     increment_sleep_nanos: int = 1 * 1_111_000_000,  # ~1.1s
-    max_sleep_nanos: int = 11 * 1_000_000_000,  # 11s
+    max_delay_nanos: int = 11 * 1_000_000_000,  # 11s
 ) -> BackoffStrategy:
     start_sleep_nanos = max(0, start_sleep_nanos)
     increment_sleep_nanos = max(0, increment_sleep_nanos)
-    max_sleep_nanos = max(0, max_sleep_nanos)
+    max_delay_nanos = max(0, max_delay_nanos)
 
     def _strategy(context: BackoffContext) -> tuple[int, int]:
         sleep_nanos = start_sleep_nanos + increment_sleep_nanos * context.retry.count
-        sleep_nanos = min(sleep_nanos, max_sleep_nanos)
-        return sleep_nanos, context.curr_max_sleep_nanos
+        sleep_nanos = min(sleep_nanos, max_delay_nanos)
+        return sleep_nanos, context.curr_max_delay_nanos
 
     return _strategy
 
@@ -292,7 +292,7 @@ class RetryableErrorCategory(Enum):
 
 
 def category_giveup(
-    *, max_retries: dict[Any, int] | None = None, max_elapsed_nanos: dict[Any, int] | None = None
+    *, max_retries: dict[Any, int] | None = None, timeout_nanos: dict[Any, int] | None = None
 ) -> Callable[[AttemptOutcome], object | None]:
     """Returns a giveup function that enforces per-category retry and duration budgets.
 
@@ -307,9 +307,9 @@ def category_giveup(
             max_retries[category] -= 1
             if max_retries[category] < 0:
                 return f"exceeded {category}"
-        if max_elapsed_nanos is not None:
-            max_elapsed_nanos[category] -= outcome.attempt_elapsed_nanos() + outcome.sleep_nanos
-            if max_elapsed_nanos[category] < 0:
+        if timeout_nanos is not None:
+            timeout_nanos[category] -= outcome.attempt_elapsed_nanos() + outcome.sleep_nanos
+            if timeout_nanos[category] < 0:
                 return f"exceeded {category}"
         return None  # don't give up retrying
 
@@ -339,8 +339,8 @@ class TestGiveupExamples(unittest.TestCase):
             return "ok"
 
         retry_policy = RetryPolicy(
-            max_sleep_secs=60,
-            max_elapsed_secs=600,
+            max_delay_secs=60,
+            timeout_secs=600,
         )
         log = logging.getLogger(__name__)
         actual: str = call_with_retries(
@@ -364,7 +364,7 @@ class TestGiveupExamples(unittest.TestCase):
                     RetryableErrorCategory.OTHER: 0,
                     None: 0,
                 },
-                max_elapsed_nanos=MAX_ELAPSED_NANOS_FACTORY(),
+                timeout_nanos=MAX_ELAPSED_NANOS_FACTORY(),
             ),
             log=log,
         )
@@ -381,7 +381,7 @@ class TestGiveupExamples(unittest.TestCase):
                             RetryableErrorCategory.TRANSIENT: 1,
                         },
                     ),
-                    max_elapsed_nanos=defaultdict(
+                    timeout_nanos=defaultdict(
                         int,
                         {
                             RetryableErrorCategory.TRANSIENT: 1 * 1_000_000_000,
@@ -449,8 +449,8 @@ class RetryIntegrationExamples(unittest.TestCase):
             return _retry_after
 
         retry_policy = RetryPolicy(
-            max_sleep_secs=60,
-            max_elapsed_secs=600,
+            max_delay_secs=60,
+            timeout_secs=600,
         )
         log = logging.getLogger(__name__)
         _result: str = call_with_retries(
@@ -517,7 +517,7 @@ class RetryIntegrationExamples(unittest.TestCase):
             return _before_attempt
 
         retry_policy = RetryPolicy(
-            max_elapsed_secs=600,
+            timeout_secs=600,
         )
         log = logging.getLogger(__name__)
         _result: str = call_with_retries(
@@ -685,10 +685,10 @@ class RetryIntegrationExamples(unittest.TestCase):
 
         retry_policy = RetryPolicy(
             max_retries=5,
-            min_sleep_secs=0.05,
-            initial_max_sleep_secs=0.05,
-            max_sleep_secs=1,
-            max_elapsed_secs=10,
+            min_delay_secs=0.05,
+            initial_max_delay_secs=0.05,
+            max_delay_secs=1,
+            timeout_secs=10,
         )
         after_attempt = multi_after_attempt([after_attempt_log_failure, after_attempt_prometheus])
         log = logging.getLogger(__name__)
@@ -712,7 +712,7 @@ class RetryIntegrationExamples(unittest.TestCase):
 class TestMiscBackoffStrategies(unittest.TestCase):
     def test_linear_backoff_strategy(self) -> None:
         strategy = linear_backoff_strategy(
-            start_sleep_nanos=1_000_000_000, increment_sleep_nanos=2_000_000_000, max_sleep_nanos=5_000_000_000
+            start_sleep_nanos=1_000_000_000, increment_sleep_nanos=2_000_000_000, max_delay_nanos=5_000_000_000
         )
         sleeps, mock_sleep = self._run_and_collect_sleep_nanos(backoff_strategy=strategy, failures=4)
         self.assertEqual([1_000_000_000, 3_000_000_000, 5_000_000_000, 5_000_000_000], sleeps)
@@ -735,7 +735,7 @@ class TestMiscBackoffStrategies(unittest.TestCase):
         self.assertEqual(1, mock_sleep.call_count)
 
     def test_retry_after_or_fallback_strategy_delegates_when_retry_after_is_none(self) -> None:
-        policy = RetryPolicy(max_retries=0, min_sleep_secs=0, initial_max_sleep_secs=0, max_sleep_secs=10)
+        policy = RetryPolicy(max_retries=0, min_delay_secs=0, initial_max_delay_secs=0, max_delay_secs=10)
         retry = Retry(
             count=0,
             call_start_time_nanos=0,
@@ -759,13 +759,13 @@ class TestMiscBackoffStrategies(unittest.TestCase):
         delegate.assert_called_once()
         (delegate_context,) = delegate.call_args.args
         self.assertIs(retry, delegate_context.retry)
-        self.assertEqual(123, delegate_context.curr_max_sleep_nanos)
+        self.assertEqual(123, delegate_context.curr_max_delay_nanos)
         self.assertIs(rng, delegate_context.rng)
         self.assertEqual(0, delegate_context.elapsed_nanos)
         self.assertIs(err, delegate_context.retryable_error)
 
     def test_retry_after_or_fallback_strategy_does_not_delegate_when_retry_after_is_present(self) -> None:
-        policy = RetryPolicy(max_retries=0, min_sleep_secs=10, initial_max_sleep_secs=0, max_sleep_secs=10)
+        policy = RetryPolicy(max_retries=0, min_delay_secs=10, initial_max_delay_secs=0, max_delay_secs=10)
         retry = Retry(
             count=0,
             call_start_time_nanos=0,
@@ -785,18 +785,18 @@ class TestMiscBackoffStrategies(unittest.TestCase):
         backoff_strategy: BackoffStrategy = retry_after_or_fallback_strategy(fallback=delegate)
         sleep_nanos, next_curr_max = backoff_strategy(BackoffContext(retry, 123, rng, 0, err))
         max_jitter_nanos: int = 100 * 1_000_000
-        self.assertGreaterEqual(sleep_nanos, policy.min_sleep_nanos)
-        self.assertLessEqual(sleep_nanos, policy.min_sleep_nanos + max_jitter_nanos)
+        self.assertGreaterEqual(sleep_nanos, policy.min_delay_nanos)
+        self.assertLessEqual(sleep_nanos, policy.min_delay_nanos + max_jitter_nanos)
         self.assertEqual(123, next_curr_max)
         delegate.assert_not_called()
 
     def test_retry_after_backoff_strategy_uses_max_of_delegate_and_retry_after_and_honors_max_elapsed(self) -> None:
         policy = RetryPolicy(
             max_retries=0,
-            min_sleep_secs=0,
-            initial_max_sleep_secs=0,
-            max_sleep_secs=10,
-            max_elapsed_secs=1,
+            min_delay_secs=0,
+            initial_max_delay_secs=0,
+            max_delay_secs=10,
+            timeout_secs=1,
         )
         retry = Retry(
             count=0,
@@ -809,7 +809,7 @@ class TestMiscBackoffStrategies(unittest.TestCase):
             previous_outcomes=(),
             call_context=None,
         )
-        elapsed_nanos: int = policy.max_elapsed_nanos - 300
+        elapsed_nanos: int = policy.timeout_nanos - 300
 
         for retry_after_nanos, expected_sleep_nanos in [(500, 300 - 1), (50, 100)]:
             with self.subTest(retry_after_nanos=retry_after_nanos):
@@ -822,7 +822,7 @@ class TestMiscBackoffStrategies(unittest.TestCase):
                     retry_after=lambda backoff_context: getattr(backoff_context.retryable_error, "retry_after_nanos", None),
                     delegate=delegate,
                     max_jitter_nanos=0,
-                    honor_max_elapsed_secs=True,
+                    honor_timeout_secs=True,
                 )
                 context = BackoffContext(retry, 123, rng, elapsed_nanos, err)
                 sleep_nanos, next_curr_max = backoff_strategy(context)
@@ -831,13 +831,13 @@ class TestMiscBackoffStrategies(unittest.TestCase):
                 delegate.assert_called_once()
                 (delegate_context,) = delegate.call_args.args
                 self.assertIs(retry, delegate_context.retry)
-                self.assertEqual(123, delegate_context.curr_max_sleep_nanos)
+                self.assertEqual(123, delegate_context.curr_max_delay_nanos)
                 self.assertIs(rng, delegate_context.rng)
                 self.assertEqual(elapsed_nanos, delegate_context.elapsed_nanos)
                 self.assertIs(err, delegate_context.retryable_error)
 
-    def test_jitter_backoff_strategy_adds_jitter_and_preserves_curr_max_sleep_nanos(self) -> None:
-        policy = RetryPolicy(max_retries=0, min_sleep_secs=0, initial_max_sleep_secs=0, max_sleep_secs=10)
+    def test_jitter_backoff_strategy_adds_jitter_and_preserves_curr_max_delay_nanos(self) -> None:
+        policy = RetryPolicy(max_retries=0, min_delay_secs=0, initial_max_delay_secs=0, max_delay_secs=10)
         retry = Retry(
             count=0,
             call_start_time_nanos=0,
@@ -869,10 +869,10 @@ class TestMiscBackoffStrategies(unittest.TestCase):
     def test_honor_max_elapsed_backoff_strategy_clamps_sleep_to_remaining_time_budget(self) -> None:
         policy = RetryPolicy(
             max_retries=0,
-            min_sleep_secs=0,
-            initial_max_sleep_secs=0,
-            max_sleep_secs=10,
-            max_elapsed_secs=1,
+            min_delay_secs=0,
+            initial_max_delay_secs=0,
+            max_delay_secs=10,
+            timeout_secs=1,
         )
         retry = Retry(
             count=0,
@@ -891,7 +891,7 @@ class TestMiscBackoffStrategies(unittest.TestCase):
         delegate = MagicMock(return_value=(500, 222))
         backoff_strategy: BackoffStrategy = max_elapsed_backoff_strategy(delegate=delegate)
 
-        elapsed_nanos = policy.max_elapsed_nanos - 300
+        elapsed_nanos = policy.timeout_nanos - 300
         context = BackoffContext(retry, 123, rng, elapsed_nanos, err)
         sleep_nanos, next_curr_max = backoff_strategy(context)
         self.assertEqual(300 - 1, sleep_nanos)
@@ -899,7 +899,7 @@ class TestMiscBackoffStrategies(unittest.TestCase):
         delegate.assert_called_once()
         (delegate_context,) = delegate.call_args.args
         self.assertIs(retry, delegate_context.retry)
-        self.assertEqual(123, delegate_context.curr_max_sleep_nanos)
+        self.assertEqual(123, delegate_context.curr_max_delay_nanos)
         self.assertIs(rng, delegate_context.rng)
         self.assertEqual(elapsed_nanos, delegate_context.elapsed_nanos)
         self.assertIs(err, delegate_context.retryable_error)
@@ -913,14 +913,14 @@ class TestMiscBackoffStrategies(unittest.TestCase):
         delegate.assert_called_once()
         (delegate_context,) = delegate.call_args.args
         self.assertIs(retry, delegate_context.retry)
-        self.assertEqual(123, delegate_context.curr_max_sleep_nanos)
+        self.assertEqual(123, delegate_context.curr_max_delay_nanos)
         self.assertIs(rng, delegate_context.rng)
         self.assertEqual(0, delegate_context.elapsed_nanos)
         self.assertIs(err, delegate_context.retryable_error)
 
         delegate.reset_mock()
         delegate.return_value = (100, 444)
-        elapsed_nanos = policy.max_elapsed_nanos + 1
+        elapsed_nanos = policy.timeout_nanos + 1
         context = BackoffContext(retry, 123, rng, elapsed_nanos, err)
         sleep_nanos, next_curr_max = backoff_strategy(context)
         self.assertEqual(0, sleep_nanos)
@@ -928,7 +928,7 @@ class TestMiscBackoffStrategies(unittest.TestCase):
         delegate.assert_called_once()
         (delegate_context,) = delegate.call_args.args
         self.assertIs(retry, delegate_context.retry)
-        self.assertEqual(123, delegate_context.curr_max_sleep_nanos)
+        self.assertEqual(123, delegate_context.curr_max_delay_nanos)
         self.assertIs(rng, delegate_context.rng)
         self.assertEqual(elapsed_nanos, delegate_context.elapsed_nanos)
         self.assertIs(err, delegate_context.retryable_error)
@@ -946,7 +946,7 @@ class TestMiscBackoffStrategies(unittest.TestCase):
         self.assertEqual(4, mock_sleep.call_count)
 
     def test_backoff_from_classifier_selects_category_strategy(self) -> None:
-        policy = RetryPolicy(max_retries=0, min_sleep_secs=0, initial_max_sleep_secs=0, max_sleep_secs=10)
+        policy = RetryPolicy(max_retries=0, min_delay_secs=0, initial_max_delay_secs=0, max_delay_secs=10)
         retry = Retry(
             count=0,
             call_start_time_nanos=0,
@@ -979,7 +979,7 @@ class TestMiscBackoffStrategies(unittest.TestCase):
         fallback.assert_not_called()
 
     def test_backoff_from_classifier_uses_fallback_when_category_is_missing(self) -> None:
-        policy = RetryPolicy(max_retries=0, min_sleep_secs=0, initial_max_sleep_secs=0, max_sleep_secs=10)
+        policy = RetryPolicy(max_retries=0, min_delay_secs=0, initial_max_delay_secs=0, max_delay_secs=10)
         retry = Retry(
             count=0,
             call_start_time_nanos=0,
@@ -1012,7 +1012,7 @@ class TestMiscBackoffStrategies(unittest.TestCase):
         fallback.assert_called_once_with(context)
 
     def test_backoff_from_classifier_treats_none_strategies_as_empty_map(self) -> None:
-        policy = RetryPolicy(max_retries=0, min_sleep_secs=0, initial_max_sleep_secs=0, max_sleep_secs=10)
+        policy = RetryPolicy(max_retries=0, min_delay_secs=0, initial_max_delay_secs=0, max_delay_secs=10)
         retry = Retry(
             count=0,
             call_start_time_nanos=0,
@@ -1041,7 +1041,7 @@ class TestMiscBackoffStrategies(unittest.TestCase):
         fallback.assert_called_once_with(context)
 
     def test_backoff_from_classifier_default_classifier_prefers_underlying_cause_type(self) -> None:
-        policy = RetryPolicy(max_retries=0, min_sleep_secs=0, initial_max_sleep_secs=0, max_sleep_secs=10)
+        policy = RetryPolicy(max_retries=0, min_delay_secs=0, initial_max_delay_secs=0, max_delay_secs=10)
         retry = Retry(
             count=0,
             call_start_time_nanos=0,
@@ -1068,7 +1068,7 @@ class TestMiscBackoffStrategies(unittest.TestCase):
         fallback.assert_not_called()
 
     def test_backoff_from_classifier_default_classifier_uses_retryable_error_type_without_cause(self) -> None:
-        policy = RetryPolicy(max_retries=0, min_sleep_secs=0, initial_max_sleep_secs=0, max_sleep_secs=10)
+        policy = RetryPolicy(max_retries=0, min_delay_secs=0, initial_max_delay_secs=0, max_delay_secs=10)
         retry = Retry(
             count=0,
             call_start_time_nanos=0,
@@ -1103,10 +1103,10 @@ class TestMiscBackoffStrategies(unittest.TestCase):
         mock_sleep = MagicMock()
         retry_policy = RetryPolicy(
             max_retries=failures,
-            min_sleep_secs=0,
-            initial_max_sleep_secs=0,
-            max_sleep_secs=0,
-            max_elapsed_secs=10,
+            min_delay_secs=0,
+            initial_max_delay_secs=0,
+            max_delay_secs=0,
+            timeout_secs=10,
             timing=RetryTiming(sleep=mock_sleep),
         )
         sleep_nanos: list[int] = []
@@ -1133,15 +1133,15 @@ class TestMiscBackoffStrategies(unittest.TestCase):
         seen_state: list[int] = []
 
         def recording_strategy(context: BackoffContext) -> tuple[int, int]:
-            seen_state.append(context.curr_max_sleep_nanos)
+            seen_state.append(context.curr_max_delay_nanos)
             return decorrelated_jitter_backoff_strategy(context)
 
         retry_policy = RetryPolicy(
             max_retries=3,
-            min_sleep_secs=4e-9,  # 4ns base
-            initial_max_sleep_secs=8e-9,  # intentionally != base; impl should still start at base
-            max_sleep_secs=16e-9,  # 16ns cap
-            max_elapsed_secs=1,
+            min_delay_secs=4e-9,  # 4ns base
+            initial_max_delay_secs=8e-9,  # intentionally != base; impl should still start at base
+            max_delay_secs=16e-9,  # 16ns cap
+            timeout_secs=1,
             exponential_base=2,
             timing=RetryTiming(rng=rng_factory),
         )
@@ -1175,7 +1175,7 @@ class TestMiscBackoffStrategies(unittest.TestCase):
         self.assertEqual([0, 1, 2], calls)
         rng_factory.assert_called_once_with()
         self.assertEqual([call(4, 12), call(4, 15)], rng.randint.call_args_list)
-        self.assertEqual([retry_policy.initial_max_sleep_nanos, 5], seen_state)
+        self.assertEqual([retry_policy.initial_max_delay_nanos, 5], seen_state)
         self.assertEqual([5, 6], retry_sleep_nanos)
 
 
@@ -1311,7 +1311,7 @@ class TestWrap(unittest.IsolatedAsyncioTestCase):
             call_count += 1
             raise ConnectionError()  # might raise this unexpected exception if things to wrong
 
-        policy = RetryPolicy(max_retries=1, max_sleep_secs=0)
+        policy = RetryPolicy(max_retries=1, max_delay_secs=0)
         giveup = any_giveup(
             [  # isolate failures of multiple independent callbacks in handler chain
                 giveup_if_backoff_exceeds_deadline,
@@ -1351,7 +1351,7 @@ class TestWrap(unittest.IsolatedAsyncioTestCase):
             call_count += 1
             raise ConnectionError
 
-        policy = RetryPolicy(max_retries=1, max_sleep_secs=0)
+        policy = RetryPolicy(max_retries=1, max_delay_secs=0)
         giveup = any_giveup_async(
             [  # isolate failures of multiple independent callbacks in handler chain
                 giveup_if_backoff_exceeds_deadline,
@@ -1402,7 +1402,7 @@ class TestWrap(unittest.IsolatedAsyncioTestCase):
         def giveup_if_budget_exceeded(outcome: AttemptOutcome) -> object:
             raise TimeoutError
 
-        policy = RetryPolicy(max_retries=1, max_sleep_secs=0)
+        policy = RetryPolicy(max_retries=1, max_delay_secs=0)
         giveup = Wrap(giveup_if_budget_exceeded).ignore_exceptions(fallback=None)
         self.assertEqual("ok", call_with_retries(fn, policy, giveup=giveup))
         giveup = Wrap(giveup_if_budget_exceeded).ignore_exceptions(

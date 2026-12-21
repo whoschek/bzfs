@@ -106,10 +106,10 @@ Example Usage:
 
     retry_policy = RetryPolicy(
         max_retries=10,
-        min_sleep_secs=0,
-        initial_max_sleep_secs=0.125,
-        max_sleep_secs=10,
-        max_elapsed_secs=60,
+        min_delay_secs=0,
+        initial_max_delay_secs=0.125,
+        max_delay_secs=10,
+        timeout_secs=60,
     )
     log = logging.getLogger(__name__)
     result: str = call_with_retries(fn=unreliable_operation, policy=retry_policy, log=log)
@@ -195,20 +195,20 @@ def full_jitter_backoff_strategy(context: BackoffContext) -> tuple[int, int]:
     """Default implementation of ``backoff`` callback for call_with_retries(); computes delay time before next retry attempt,
     after failure.
 
-    Full-jitter picks a random sleep_nanos duration from the range [min_sleep_nanos, curr_max_sleep_nanos] and applies
-    exponential backoff with cap to the next attempt; thread-safe. Typically, min_sleep_nanos is 0 and exponential_base is 2.
-    Example curr_max_sleep_nanos sequence: 125ms --> 250ms --> 500ms --> 1s --> 2s --> 4s --> 8s --> 10s --> 10s...
+    Full-jitter picks a random sleep_nanos duration from the range [min_delay_nanos, curr_max_delay_nanos] and applies
+    exponential backoff with cap to the next attempt; thread-safe. Typically, min_delay_nanos is 0 and exponential_base is 2.
+    Example curr_max_delay_nanos sequence: 125ms --> 250ms --> 500ms --> 1s --> 2s --> 4s --> 8s --> 10s --> 10s...
     Full-jitter provides optimal balance between reducing server load and minimizing retry latency.
     """
     policy: RetryPolicy = context.retry.policy
-    curr_max_sleep_nanos: int = context.curr_max_sleep_nanos
-    if policy.min_sleep_nanos == curr_max_sleep_nanos:
-        sleep_nanos = curr_max_sleep_nanos  # perf
+    curr_max_delay_nanos: int = context.curr_max_delay_nanos
+    if policy.min_delay_nanos == curr_max_delay_nanos:
+        sleep_nanos = curr_max_delay_nanos  # perf
     else:
-        sleep_nanos = context.rng.randint(policy.min_sleep_nanos, curr_max_sleep_nanos)  # nanos to delay until next attempt
-    curr_max_sleep_nanos = round(curr_max_sleep_nanos * policy.exponential_base)  # exponential backoff
-    curr_max_sleep_nanos = min(curr_max_sleep_nanos, policy.max_sleep_nanos)  # ... with cap for next attempt
-    return sleep_nanos, curr_max_sleep_nanos
+        sleep_nanos = context.rng.randint(policy.min_delay_nanos, curr_max_delay_nanos)  # nanos to delay until next attempt
+    curr_max_delay_nanos = round(curr_max_delay_nanos * policy.exponential_base)  # exponential backoff
+    curr_max_delay_nanos = min(curr_max_delay_nanos, policy.max_delay_nanos)  # ... with cap for next attempt
+    return sleep_nanos, curr_max_delay_nanos
 
 
 def no_giveup(outcome: AttemptOutcome) -> object | None:
@@ -219,10 +219,10 @@ def no_giveup(outcome: AttemptOutcome) -> object | None:
 
 def giveup_if_backoff_exceeds_deadline(outcome: AttemptOutcome) -> object | None:
     """Implementation of ``giveup`` callback for call_with_retries() that gives up if the computed backoff sleep exceeds the
-    ``RetryPolicy.max_elapsed_secs`` deadline; thread-safe."""
+    ``RetryPolicy.timeout_secs`` deadline; thread-safe."""
     return (
         None
-        if outcome.elapsed_nanos + outcome.sleep_nanos < outcome.retry.policy.max_elapsed_nanos
+        if outcome.elapsed_nanos + outcome.sleep_nanos < outcome.retry.policy.timeout_nanos
         else "backoff exceeds deadline"
     )
 
@@ -259,7 +259,7 @@ def after_attempt_log_failure(outcome: AttemptOutcome) -> None:
                 f"{logconfig.format_msg(outcome)}"
                 f"exhausted; giving up because {reason}the last "
                 f"{logconfig.format_pair(retry.count, policy.max_retries)} retries across "
-                f"{logconfig.format_pair(format_duration(outcome.elapsed_nanos), format_duration(policy.max_elapsed_nanos))}"
+                f"{logconfig.format_pair(format_duration(outcome.elapsed_nanos), format_duration(policy.timeout_nanos))}"
                 " failed",
                 exc_info=retryable_error if logconfig.exc_info else None,
                 stack_info=logconfig.stack_info,
@@ -370,7 +370,7 @@ def call_with_retries(
     rng: random.Random | None = None
     retry_count: int = 0
     idle_nanos: int = 0
-    curr_max_sleep_nanos: int = policy.initial_max_sleep_nanos
+    curr_max_delay_nanos: int = policy.initial_max_delay_nanos
     previous_outcomes: tuple[AttemptOutcome, ...] = ()  # for safety pass *immutable* deque to callbacks
     ctx = call_context
     timing: RetryTiming = policy.timing
@@ -404,17 +404,17 @@ def call_with_retries(
             sleep_nanos: int = 0
             outcome = AttemptOutcome(retry, False, False, False, None, elapsed_nanos, sleep_nanos, retryable_error)
             on_retryable_error(outcome)  # e.g. count failures (RetryableError) caught by retry loop
-            if retry_count < policy.max_retries and elapsed_nanos < policy.max_elapsed_nanos:
-                if policy.max_sleep_nanos == 0 and backoff is full_jitter_backoff_strategy:
+            if retry_count < policy.max_retries and elapsed_nanos < policy.timeout_nanos:
+                if policy.max_delay_nanos == 0 and backoff is full_jitter_backoff_strategy:
                     pass  # perf: e.g. spin-before-block
                 elif retry_count == 0 and retryable_error.retry_immediately_once:
                     pass  # retry once immediately without backoff
-                else:  # jitter: default backoff strategy picks random sleep_nanos in [min_sleep_nanos, curr_max_sleep_nanos]
+                else:  # jitter: default backoff strategy picks random sleep_nanos in [min_delay_nanos, curr_max_delay_nanos]
                     rng = timing.rng() if rng is None else rng
-                    sleep_nanos, curr_max_sleep_nanos = backoff(  # compute delay before next retry attempt, after failure
-                        BackoffContext(retry, curr_max_sleep_nanos, rng, elapsed_nanos, retryable_error)
+                    sleep_nanos, curr_max_delay_nanos = backoff(  # compute delay before next retry attempt, after failure
+                        BackoffContext(retry, curr_max_delay_nanos, rng, elapsed_nanos, retryable_error)
                     )
-                    assert sleep_nanos >= 0 and curr_max_sleep_nanos >= 0, (sleep_nanos, curr_max_sleep_nanos)
+                    assert sleep_nanos >= 0 and curr_max_delay_nanos >= 0, (sleep_nanos, curr_max_delay_nanos)
 
                 if sleep_nanos > 0:
                     outcome = AttemptOutcome(retry, False, False, False, None, elapsed_nanos, sleep_nanos, retryable_error)
@@ -462,7 +462,7 @@ async def call_with_retries_async(
     rng: random.Random | None = None
     retry_count: int = 0
     idle_nanos: int = 0
-    curr_max_sleep_nanos: int = policy.initial_max_sleep_nanos
+    curr_max_delay_nanos: int = policy.initial_max_delay_nanos
     previous_outcomes: tuple[AttemptOutcome, ...] = ()  # for safety pass *immutable* deque to callbacks
     ctx = call_context
     timing: RetryTiming = policy.timing
@@ -496,17 +496,17 @@ async def call_with_retries_async(
             sleep_nanos: int = 0
             outcome = AttemptOutcome(retry, False, False, False, None, elapsed_nanos, sleep_nanos, retryable_error)
             await _await_result(on_retryable_error(outcome))  # e.g. count RetryableError failures
-            if retry_count < policy.max_retries and elapsed_nanos < policy.max_elapsed_nanos:
-                if policy.max_sleep_nanos == 0 and backoff is full_jitter_backoff_strategy:
+            if retry_count < policy.max_retries and elapsed_nanos < policy.timeout_nanos:
+                if policy.max_delay_nanos == 0 and backoff is full_jitter_backoff_strategy:
                     pass  # perf: e.g. spin-before-block
                 elif retry_count == 0 and retryable_error.retry_immediately_once:
                     pass  # retry once immediately without backoff
-                else:  # jitter: default backoff strategy picks random sleep_nanos in [min_sleep_nanos, curr_max_sleep_nanos]
+                else:  # jitter: default backoff strategy picks random sleep_nanos in [min_delay_nanos, curr_max_delay_nanos]
                     rng = timing.rng() if rng is None else rng
-                    sleep_nanos, curr_max_sleep_nanos = backoff(  # compute delay before next retry attempt, after failure
-                        BackoffContext(retry, curr_max_sleep_nanos, rng, elapsed_nanos, retryable_error)
+                    sleep_nanos, curr_max_delay_nanos = backoff(  # compute delay before next retry attempt, after failure
+                        BackoffContext(retry, curr_max_delay_nanos, rng, elapsed_nanos, retryable_error)
                     )
-                    assert sleep_nanos >= 0 and curr_max_sleep_nanos >= 0, (sleep_nanos, curr_max_sleep_nanos)
+                    assert sleep_nanos >= 0 and curr_max_delay_nanos >= 0, (sleep_nanos, curr_max_delay_nanos)
 
                 if sleep_nanos > 0:
                     outcome = AttemptOutcome(retry, False, False, False, None, elapsed_nanos, sleep_nanos, retryable_error)
@@ -806,9 +806,9 @@ class BackoffContext(NamedTuple):
     retry: Retry
     """Attempt metadata passed into fn(retry)."""
 
-    curr_max_sleep_nanos: int
+    curr_max_delay_nanos: int
     """Current maximum duration (in nanoseconds) to sleep before the next retry attempt;
-    Typically: ``RetryPolicy.initial_max_sleep_nanos <= curr_max_sleep_nanos <= RetryPolicy.max_sleep_nanos``."""
+    Typically: ``RetryPolicy.initial_max_delay_nanos <= curr_max_delay_nanos <= RetryPolicy.max_delay_nanos``."""
 
     rng: random.Random
     """Thread-local random number generator instance."""
@@ -827,7 +827,7 @@ class BackoffContext(NamedTuple):
         return (
             f"{type(self).__name__}("
             f"retry={self.retry!r}, "
-            f"curr_max_sleep_nanos={self.curr_max_sleep_nanos!r}, "
+            f"curr_max_delay_nanos={self.curr_max_delay_nanos!r}, "
             f"elapsed_nanos={self.elapsed_nanos!r})"
         )
 
@@ -841,7 +841,7 @@ class BackoffContext(NamedTuple):
         return object.__hash__(self)
 
 
-BackoffStrategy = Callable[[BackoffContext], tuple[int, int]]  # typealias; returns sleep_nanos:int, curr_max_sleep_nanos:int
+BackoffStrategy = Callable[[BackoffContext], tuple[int, int]]  # typealias; returns sleep_nanos:int, curr_max_delay_nanos:int
 """Strategy that implements a backoff algorithm that reduces server load while minimizing retry latency; default is full
 jitter; various other example backoff strategies such as decorrelated-jitter or retry-after HTTP 429 "Too Many Requests"
 responses, etc can be found in test_retry_examples.py."""
@@ -1019,36 +1019,36 @@ class RetryPolicy:
     """Configuration of maximum retries, sleep bounds, elapsed-time budget, logging, etc for call_with_retries(); immutable.
 
     By default uses full jitter which works as follows: The maximum duration to sleep between attempts initially starts with
-    ``initial_max_sleep_secs`` and doubles on each retry, up to the final maximum of ``max_sleep_secs``.
+    ``initial_max_delay_secs`` and doubles on each retry, up to the final maximum of ``max_delay_secs``.
     Example: 125ms --> 250ms --> 500ms --> 1s --> 2s --> 4s --> 8s --> 10s --> 10s...
-    On each retry a random sleep duration in the range ``[min_sleep_secs, current max]`` is picked.
-    In a nutshell: ``0 <= min_sleep_secs <= initial_max_sleep_secs <= max_sleep_secs``. Typically, min_sleep_secs=0.
+    On each retry a random sleep duration in the range ``[min_delay_secs, current max]`` is picked.
+    In a nutshell: ``0 <= min_delay_secs <= initial_max_delay_secs <= max_delay_secs``. Typically, min_delay_secs=0.
     """
 
     max_retries: int = INFINITY_MAX_RETRIES
     """The maximum number of times ``fn`` will be invoked additionally after the first attempt invocation; must be >= 0."""
 
-    min_sleep_secs: float = 0
+    min_delay_secs: float = 0
     """The minimum duration to sleep between any two attempts."""
 
-    initial_max_sleep_secs: float = 0.125
+    initial_max_delay_secs: float = 0.125
     """The initial maximum duration to sleep between any two attempts."""
 
-    max_sleep_secs: float = 10
-    """The final max duration to sleep between any two attempts; 0 <= min_sleep_secs <= initial_max_sleep_secs <=
-    max_sleep_secs."""
+    max_delay_secs: float = 10
+    """The final max duration to sleep between any two attempts; 0 <= min_delay_secs <= initial_max_delay_secs <=
+    max_delay_secs."""
 
-    max_elapsed_secs: float = 47
+    timeout_secs: float = 47
     """``fn`` will not be retried (or not retried anymore) once this much time has elapsed since the initial start of
     call_with_retries(); set this to 365 * 86400 seconds or similar to effectively disable the time limit."""
 
     exponential_base: float = 2
     """Growth factor (aka multiplier) for backoff algorithm to calculate sleep duration; must be >= 1."""
 
-    max_elapsed_nanos: int = dataclasses.field(init=False, repr=False)  # derived value
-    min_sleep_nanos: int = dataclasses.field(init=False, repr=False)  # derived value
-    initial_max_sleep_nanos: int = dataclasses.field(init=False, repr=False)  # derived value
-    max_sleep_nanos: int = dataclasses.field(init=False, repr=False)  # derived value
+    timeout_nanos: int = dataclasses.field(init=False, repr=False)  # derived value
+    min_delay_nanos: int = dataclasses.field(init=False, repr=False)  # derived value
+    initial_max_delay_nanos: int = dataclasses.field(init=False, repr=False)  # derived value
+    max_delay_nanos: int = dataclasses.field(init=False, repr=False)  # derived value
 
     reraise: bool = True
     """On exhaustion, the default (``True``) is to re-raise the underlying exception when present."""
@@ -1070,10 +1070,10 @@ class RetryPolicy:
         """Factory that reads the policy from argparse.ArgumentParser via args."""
         return cls(
             max_retries=getattr(args, "max_retries", INFINITY_MAX_RETRIES),
-            min_sleep_secs=getattr(args, "retry_min_sleep_secs", 0),
-            initial_max_sleep_secs=getattr(args, "retry_initial_max_sleep_secs", 0.125),
-            max_sleep_secs=getattr(args, "retry_max_sleep_secs", 10),
-            max_elapsed_secs=getattr(args, "retry_max_elapsed_secs", 47),
+            min_delay_secs=getattr(args, "retry_min_delay_secs", 0),
+            initial_max_delay_secs=getattr(args, "retry_initial_max_delay_secs", 0.125),
+            max_delay_secs=getattr(args, "retry_max_delay_secs", 10),
+            timeout_secs=getattr(args, "retry_timeout_secs", 47),
             exponential_base=getattr(args, "retry_exponential_base", 2),
             reraise=getattr(args, "retry_reraise", True),
             max_previous_outcomes=getattr(args, "retry_max_previous_outcomes", 0),
@@ -1087,31 +1087,31 @@ class RetryPolicy:
         """Returns a policy that never retries."""
         return cls(
             max_retries=0,
-            min_sleep_secs=0,
-            initial_max_sleep_secs=0,
-            max_sleep_secs=0,
-            max_elapsed_secs=0,
+            min_delay_secs=0,
+            initial_max_delay_secs=0,
+            max_delay_secs=0,
+            timeout_secs=0,
         )
 
     def __post_init__(self) -> None:  # validate and compute derived values
         self._validate_min("max_retries", self.max_retries, 0)
         self._validate_min("exponential_base", self.exponential_base, 1)
-        self._validate_min("min_sleep_secs", self.min_sleep_secs, 0)
-        self._validate_min("initial_max_sleep_secs", self.initial_max_sleep_secs, 0)
-        self._validate_min("max_sleep_secs", self.max_sleep_secs, 0)
-        self._validate_min("max_elapsed_secs", self.max_elapsed_secs, 0)
-        object.__setattr__(self, "max_elapsed_nanos", int(self.max_elapsed_secs * 1_000_000_000))  # derived value
-        min_sleep_nanos: int = int(self.min_sleep_secs * 1_000_000_000)
-        initial_max_sleep_nanos: int = int(self.initial_max_sleep_secs * 1_000_000_000)
-        max_sleep_nanos: int = int(self.max_sleep_secs * 1_000_000_000)
-        max_sleep_nanos = max(min_sleep_nanos, max_sleep_nanos)
-        initial_max_sleep_nanos = min(max_sleep_nanos, max(min_sleep_nanos, initial_max_sleep_nanos))
-        object.__setattr__(self, "min_sleep_nanos", min_sleep_nanos)  # derived value
-        object.__setattr__(self, "initial_max_sleep_nanos", initial_max_sleep_nanos)  # derived value
-        object.__setattr__(self, "max_sleep_nanos", max_sleep_nanos)  # derived value
+        self._validate_min("min_delay_secs", self.min_delay_secs, 0)
+        self._validate_min("initial_max_delay_secs", self.initial_max_delay_secs, 0)
+        self._validate_min("max_delay_secs", self.max_delay_secs, 0)
+        self._validate_min("timeout_secs", self.timeout_secs, 0)
+        object.__setattr__(self, "timeout_nanos", int(self.timeout_secs * 1_000_000_000))  # derived value
+        min_delay_nanos: int = int(self.min_delay_secs * 1_000_000_000)
+        initial_max_delay_nanos: int = int(self.initial_max_delay_secs * 1_000_000_000)
+        max_delay_nanos: int = int(self.max_delay_secs * 1_000_000_000)
+        max_delay_nanos = max(min_delay_nanos, max_delay_nanos)
+        initial_max_delay_nanos = min(max_delay_nanos, max(min_delay_nanos, initial_max_delay_nanos))
+        object.__setattr__(self, "min_delay_nanos", min_delay_nanos)  # derived value
+        object.__setattr__(self, "initial_max_delay_nanos", initial_max_delay_nanos)  # derived value
+        object.__setattr__(self, "max_delay_nanos", max_delay_nanos)  # derived value
         self._validate_min("max_previous_outcomes", self.max_previous_outcomes, 0)
-        assert 0 <= self.min_sleep_nanos <= self.initial_max_sleep_nanos <= self.max_sleep_nanos
-        if not isinstance(self.reraise, bool):
+        assert 0 <= self.min_delay_nanos <= self.initial_max_delay_nanos <= self.max_delay_nanos
+        if type(self.reraise) is not bool:
             raise TypeError(f"{type(self).__name__}.reraise must be bool")
 
     def _validate_min(self, attr_name: str, value: float, minimum: float) -> None:
@@ -1121,7 +1121,7 @@ class RetryPolicy:
     def copy(self, **override_kwargs: Any) -> RetryPolicy:
         """Creates a new policy copying an existing one with the specified fields overridden for customization; thread-safe.
 
-        Example usage: policy = retry_policy.copy(max_sleep_secs=2, max_elapsed_secs=10)
+        Example usage: policy = retry_policy.copy(max_delay_secs=2, timeout_secs=10)
         """
         return dataclasses.replace(self, **override_kwargs)
 
@@ -1162,7 +1162,7 @@ class RetryTemplate(Generic[_T]):
     def copy(self, **override_kwargs: Any) -> RetryTemplate[_T]:
         """Creates a new object copying an existing one with the specified fields overridden for customization; thread-safe.
 
-        Example usage: retry_template.copy(policy=policy.copy(max_sleep_secs=2, max_elapsed_secs=10), log=None)
+        Example usage: retry_template.copy(policy=policy.copy(max_delay_secs=2, timeout_secs=10), log=None)
         """
         return dataclasses.replace(self, **override_kwargs)
 
@@ -1258,7 +1258,7 @@ class AsyncRetryTemplate(Generic[_T]):
     def copy(self, **override_kwargs: Any) -> AsyncRetryTemplate[_T]:
         """Creates a new object copying an existing one with the specified fields overridden for customization; thread-safe.
 
-        Example usage: retry_template.copy(policy=policy.copy(max_sleep_secs=2, max_elapsed_secs=10), log=None)
+        Example usage: retry_template.copy(policy=policy.copy(max_delay_secs=2, timeout_secs=10), log=None)
         """
         return dataclasses.replace(self, **override_kwargs)
 
