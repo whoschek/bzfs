@@ -45,9 +45,9 @@ from bzfs_main.util.retry import (
     INFINITY_MAX_ATTEMPTS,
     NO_CALL_CONTEXT,
     NO_LOGGER,
+    Attempt,
     AttemptOutcome,
     BackoffContext,
-    Retry,
     RetryableError,
     RetryExhaustedError,
     RetryLogConfig,
@@ -89,8 +89,8 @@ class TestSleep(unittest.TestCase):
         sleep_nanos = 123_000_000
         expected_secs = sleep_nanos / 1_000_000_000
         timing = RetryTiming()
-        retry = Retry(
-            count=1,
+        attempt = Attempt(
+            number=1,
             call_start_time_nanos=0,
             before_attempt_start_time_nanos=0,
             attempt_start_time_nanos=0,
@@ -103,7 +103,7 @@ class TestSleep(unittest.TestCase):
             patch("bzfs_main.util.retry.time.sleep") as mock_sleep,
             patch("bzfs_main.util.retry.threading.Event.wait") as mock_wait,
         ):
-            timing.sleep(sleep_nanos, retry)
+            timing.sleep(sleep_nanos, attempt)
         mock_sleep.assert_called_once()
         mock_wait.assert_not_called()
         self.assertAlmostEqual(expected_secs, mock_sleep.call_args[0][0])
@@ -113,8 +113,8 @@ class TestSleep(unittest.TestCase):
         expected_secs = sleep_nanos / 1_000_000_000
         termination_event = threading.Event()
         timing = RetryTiming.make_from(termination_event)
-        retry = Retry(
-            count=1,
+        attempt = Attempt(
+            number=1,
             call_start_time_nanos=0,
             before_attempt_start_time_nanos=0,
             attempt_start_time_nanos=0,
@@ -125,7 +125,7 @@ class TestSleep(unittest.TestCase):
         )
         with patch("bzfs_main.util.retry.time.sleep") as mock_sleep:
             with patch.object(termination_event, "wait") as mock_wait:
-                timing.sleep(sleep_nanos, retry)
+                timing.sleep(sleep_nanos, attempt)
         mock_sleep.assert_not_called()
         mock_wait.assert_called_once()
         self.assertAlmostEqual(expected_secs, mock_wait.call_args[0][0])
@@ -137,8 +137,8 @@ class TestRetryTiming(unittest.TestCase):
         sleep_nanos = 123_000_000
         expected_secs = sleep_nanos / 1_000_000_000
         timing = RetryTiming.make_from(None)
-        retry = Retry(
-            count=1,
+        attempt = Attempt(
+            number=1,
             call_start_time_nanos=0,
             before_attempt_start_time_nanos=0,
             attempt_start_time_nanos=0,
@@ -151,18 +151,18 @@ class TestRetryTiming(unittest.TestCase):
             patch("bzfs_main.util.retry.time.sleep") as mock_sleep,
             patch("bzfs_main.util.retry.threading.Event.wait") as mock_wait,
         ):
-            timing.sleep(sleep_nanos, retry)
+            timing.sleep(sleep_nanos, attempt)
         mock_sleep.assert_called_once()
         mock_wait.assert_not_called()
         self.assertAlmostEqual(expected_secs, mock_sleep.call_args.args[0])
-        self.assertFalse(timing.is_terminated(retry))
+        self.assertFalse(timing.is_terminated(attempt))
 
     def test_make_from_event_is_terminated_delegates_to_is_set(self) -> None:
         termination_event = MagicMock(spec=threading.Event)
         termination_event.is_set.return_value = True
         timing = RetryTiming.make_from(termination_event)
-        retry = Retry(
-            count=1,
+        attempt = Attempt(
+            number=1,
             call_start_time_nanos=0,
             before_attempt_start_time_nanos=0,
             attempt_start_time_nanos=0,
@@ -171,14 +171,14 @@ class TestRetryTiming(unittest.TestCase):
             log=None,
             call_context=None,
         )
-        self.assertTrue(timing.is_terminated(retry))
+        self.assertTrue(timing.is_terminated(attempt))
         termination_event.is_set.assert_called_once()
 
     def test_on_before_attempt_default_noop_when_not_terminated(self) -> None:
         """Ensures on_before_attempt returns normally when termination is not requested."""
         timing = RetryTiming()
-        retry = Retry(
-            count=1,
+        attempt = Attempt(
+            number=1,
             call_start_time_nanos=0,
             before_attempt_start_time_nanos=0,
             attempt_start_time_nanos=0,
@@ -187,13 +187,13 @@ class TestRetryTiming(unittest.TestCase):
             log=None,
             call_context=None,
         )
-        timing.on_before_attempt(retry)
+        timing.on_before_attempt(attempt)
 
     def test_on_before_attempt_default_raises_retryable_error_with_termination_cause(self) -> None:
         """Ensures on_before_attempt raises RetryableError caused by RetryTerminationError."""
-        timing = RetryTiming(is_terminated=lambda _retry: True)
-        retry = Retry(
-            count=1,
+        timing = RetryTiming(is_terminated=lambda _attempt: True)
+        attempt = Attempt(
+            number=1,
             call_start_time_nanos=0,
             before_attempt_start_time_nanos=0,
             attempt_start_time_nanos=0,
@@ -203,15 +203,15 @@ class TestRetryTiming(unittest.TestCase):
             call_context=None,
         )
         with self.assertRaises(RetryableError) as cm:
-            timing.on_before_attempt(retry)
+            timing.on_before_attempt(attempt)
         self.assertEqual("terminated before attempt", cm.exception.display_msg_str())
         self.assertIsInstance(cm.exception.__cause__, RetryTerminationError)
 
     def test_default_retry_timing_is_pickleable(self) -> None:
         """Default RetryTiming must be pickleable for cross-process use-cases."""
         timing = pickle.loads(pickle.dumps(RetryTiming()))
-        retry = Retry(
-            count=1,
+        attempt = Attempt(
+            number=1,
             call_start_time_nanos=0,
             before_attempt_start_time_nanos=0,
             attempt_start_time_nanos=0,
@@ -220,14 +220,14 @@ class TestRetryTiming(unittest.TestCase):
             log=None,
             call_context=None,
         )
-        self.assertFalse(timing.is_terminated(retry))
+        self.assertFalse(timing.is_terminated(attempt))
 
     def test_make_from_none_result_is_pickleable(self) -> None:
         """RetryTiming.make_from(None) must remain pickleable."""
         timing = RetryTiming.make_from(None)
         roundtripped = pickle.loads(pickle.dumps(timing))
-        retry = Retry(
-            count=1,
+        attempt = Attempt(
+            number=1,
             call_start_time_nanos=0,
             before_attempt_start_time_nanos=0,
             attempt_start_time_nanos=0,
@@ -236,7 +236,7 @@ class TestRetryTiming(unittest.TestCase):
             log=None,
             call_context=None,
         )
-        self.assertFalse(roundtripped.is_terminated(retry))
+        self.assertFalse(roundtripped.is_terminated(attempt))
 
     def test_default_retry_policy_is_pickleable(self) -> None:
         """Default RetryPolicy must remain pickleable."""
@@ -306,11 +306,11 @@ class TestCallWithRetries(unittest.TestCase):
             timeout_secs=1,
         )
 
-        def fn(retry: Retry) -> str:
-            calls.append(retry.count)
-            if retry.count <= 2:
+        def fn(attempt: Attempt) -> str:
+            calls.append(attempt.number)
+            if attempt.number <= 2:
                 raise RetryableError(
-                    "fail", display_msg="connect", retry_immediately_once=(retry.count == 1)
+                    "fail", display_msg="connect", retry_immediately_once=(attempt.number == 1)
                 ) from ValueError("boom")
             return "ok"
 
@@ -338,8 +338,8 @@ class TestCallWithRetries(unittest.TestCase):
         calls: list[int] = []
         events: list[AttemptOutcome] = []
 
-        def fn(retry: Retry) -> str:
-            calls.append(retry.count)
+        def fn(attempt: Attempt) -> str:
+            calls.append(attempt.number)
             if len(calls) <= 2:
                 raise RetryableError("fail", retry_immediately_once=True) from ValueError("boom")
             return "ok"
@@ -348,14 +348,14 @@ class TestCallWithRetries(unittest.TestCase):
 
         self.assertEqual("ok", actual)
         self.assertEqual([1, 2, 3], calls)
-        self.assertEqual([1, 2, 3], [event.retry.count for event in events])
+        self.assertEqual([1, 2, 3], [event.attempt.number for event in events])
         self.assertFalse(events[0].is_success)
         self.assertFalse(events[0].is_exhausted)
         self.assertTrue(events[2].is_success)
         self.assertEqual([0, 11, 0], [event.sleep_nanos for event in events])
-        self.assertEqual([call(0, events[0].retry), call(11, events[1].retry)], mock_sleep.call_args_list)
+        self.assertEqual([call(0, events[0].attempt), call(11, events[1].attempt)], mock_sleep.call_args_list)
         backoff_strategy.assert_called_once()
-        self.assertIs(events[1].retry, backoff_strategy.call_args.args[0].retry)
+        self.assertIs(events[1].attempt, backoff_strategy.call_args.args[0].attempt)
 
     def test_call_with_retries_log_none(self) -> None:
         """Ensures call_with_retries works when log is None."""
@@ -368,9 +368,9 @@ class TestCallWithRetries(unittest.TestCase):
         )
         calls: list[int] = []
 
-        def fn(retry: Retry) -> str:
-            calls.append(retry.count)
-            if retry.count == 1:
+        def fn(attempt: Attempt) -> str:
+            calls.append(attempt.number)
+            if attempt.number == 1:
                 raise RetryableError("fail", display_msg="connect", retry_immediately_once=True) from ValueError("boom")
             return "ok"
 
@@ -390,7 +390,7 @@ class TestCallWithRetries(unittest.TestCase):
             timeout_secs=1,
         )
 
-        def fn(retry: Retry) -> None:
+        def fn(attempt: Attempt) -> None:
             raise RetryableError("fail", retry_immediately_once=True) from ValueError("boom")
 
         with self.assertRaises(ValueError):
@@ -407,7 +407,7 @@ class TestCallWithRetries(unittest.TestCase):
             timeout_secs=1,
         )
 
-        def fn(retry: Retry) -> None:
+        def fn(attempt: Attempt) -> None:
             # Intentionally do not use 'from exc' so __cause__ stays None.
             raise RetryableError("fail", retry_immediately_once=True)
 
@@ -433,7 +433,7 @@ class TestCallWithRetries(unittest.TestCase):
             reraise=False,
         )
 
-        def fn(retry: Retry) -> None:
+        def fn(attempt: Attempt) -> None:
             raise RetryableError("fail", retry_immediately_once=True) from ValueError("boom")
 
         with self.assertRaises(RetryExhaustedError) as cm:
@@ -450,12 +450,12 @@ class TestCallWithRetries(unittest.TestCase):
         fn_calls: list[int] = []
         after_attempt_calls: list[int] = []
 
-        def fn(retry: Retry) -> None:
-            fn_calls.append(retry.count)
+        def fn(attempt: Attempt) -> None:
+            fn_calls.append(attempt.number)
             raise RetryableError("attempt failed")
 
         def after_attempt(outcome: AttemptOutcome) -> None:
-            after_attempt_calls.append(outcome.retry.count)
+            after_attempt_calls.append(outcome.attempt.number)
             if not outcome.is_success and not outcome.is_exhausted:
                 raise RetryableError("after_attempt abort")
 
@@ -480,24 +480,24 @@ class TestCallWithRetries(unittest.TestCase):
         mock_log = MagicMock(spec=Logger)
         calls: list[int] = []
 
-        def fn(retry: Retry) -> None:
-            calls.append(retry.count)
+        def fn(attempt: Attempt) -> None:
+            calls.append(attempt.number)
             raise RetryableError("fail") from ValueError("boom")
 
         def giveup(outcome: AttemptOutcome) -> object | None:
-            self.assertEqual(1, outcome.retry.count)
+            self.assertEqual(1, outcome.attempt.number)
             self.assertEqual(1234, outcome.elapsed_nanos)
             self.assertGreaterEqual(outcome.sleep_nanos, 0)
-            self.assertIs(retry_policy, outcome.retry.policy)
+            self.assertIs(retry_policy, outcome.attempt.policy)
             self.assertIsInstance(outcome.result, RetryableError)
             return "circuit breaker triggered"
 
         after_attempt_events: list[AttemptOutcome] = []
 
         def after_attempt(outcome: AttemptOutcome) -> None:
-            self.assertEqual(1, outcome.retry.count)
+            self.assertEqual(1, outcome.attempt.number)
             self.assertIsInstance(outcome.result, RetryableError)
-            self.assertIs(mock_log, outcome.retry.log)
+            self.assertIs(mock_log, outcome.attempt.log)
             self.assertEqual(1234, outcome.elapsed_nanos)
             self.assertGreaterEqual(outcome.sleep_nanos, 0)
             after_attempt_events.append(outcome)
@@ -533,8 +533,8 @@ class TestCallWithRetries(unittest.TestCase):
         )
         after_attempt_events: list[AttemptOutcome] = []
 
-        def fn(retry: Retry) -> str:
-            raise RetryableError("fail") from ValueError(f"boom {retry.count}")
+        def fn(attempt: Attempt) -> str:
+            raise RetryableError("fail") from ValueError(f"boom {attempt.number}")
 
         def backoff(_context: BackoffContext) -> tuple[int, int]:
             return 80, 0
@@ -581,14 +581,14 @@ class TestCallWithRetries(unittest.TestCase):
             timing=RetryTiming(monotonic_ns=monotonic_ns),
         )
 
-        def fn(retry: Retry) -> None:
+        def fn(attempt: Attempt) -> None:
             raise RetryableError("fail") from ValueError("boom")
 
         def giveup(outcome: AttemptOutcome) -> object | None:
-            self.assertEqual(1, outcome.retry.count)
+            self.assertEqual(1, outcome.attempt.number)
             self.assertEqual(1234, outcome.elapsed_nanos)
             self.assertGreaterEqual(outcome.sleep_nanos, 0)
-            self.assertIs(retry_policy, outcome.retry.policy)
+            self.assertIs(retry_policy, outcome.attempt.policy)
             self.assertIsInstance(outcome.result, RetryableError)
             return "circuit breaker triggered"
 
@@ -598,7 +598,7 @@ class TestCallWithRetries(unittest.TestCase):
         err = cm.exception
         self.assertEqual("circuit breaker triggered", err.outcome.giveup_reason)
         self.assertFalse(err.outcome.is_terminated)
-        self.assertEqual(1, err.outcome.retry.count)
+        self.assertEqual(1, err.outcome.attempt.number)
         self.assertEqual(1234, err.outcome.elapsed_nanos)
 
     def test_on_exhaustion_delegated_reraise_preserves_context(self) -> None:
@@ -610,7 +610,7 @@ class TestCallWithRetries(unittest.TestCase):
                     cause.__context__ = original_context
                 self.assertIs(original_context, cause.__context__)
 
-                def _fn(_retry: Retry, cause: Exception = cause) -> None:
+                def _fn(_attempt: Attempt, cause: Exception = cause) -> None:
                     raise RetryableError() from cause
 
                 try:
@@ -661,7 +661,7 @@ class TestCallWithRetries(unittest.TestCase):
             else:
                 raise timeout
 
-        def _fn(_retry: Retry) -> None:
+        def _fn(_attempt: Attempt) -> None:
             try:
                 raise key_error
             except KeyError:
@@ -706,7 +706,7 @@ class TestCallWithRetries(unittest.TestCase):
         def _raise_timeout() -> None:
             raise timeout from key_error
 
-        def _fn(_retry: Retry) -> None:
+        def _fn(_attempt: Attempt) -> None:
             try:
                 _raise_timeout()
             except _FrozenTimeoutError as exc:
@@ -737,12 +737,12 @@ class TestCallWithRetries(unittest.TestCase):
         def _raise_retryable_timeout() -> None:
             raise RetryableError() from timeout
 
-        def _fn(retry: Retry) -> None:
+        def _fn(attempt: Attempt) -> None:
             _validate_state()
             self.assertIsNone(timeout.__traceback__)
             nonlocal attempts
             attempts += 1
-            if retry.count < max_attempts:
+            if attempt.number < max_attempts:
                 raise RetryableError() from ConnectionError("disconnected")
             _raise_retryable_timeout()
 
@@ -765,7 +765,7 @@ class TestCallWithRetries(unittest.TestCase):
         )
         events: list[str] = []
 
-        def fn(retry: Retry) -> str:
+        def fn(attempt: Attempt) -> str:
             raise RetryableError("fail") from ValueError("boom")
 
         def after_attempt(outcome: AttemptOutcome) -> None:
@@ -798,15 +798,15 @@ class TestCallWithRetries(unittest.TestCase):
         after_attempt_calls: list[int] = []
         on_exhaustion_calls: list[int] = []
 
-        def fn(retry: Retry) -> str:
-            calls.append(retry.count)
+        def fn(attempt: Attempt) -> str:
+            calls.append(attempt.number)
             raise RetryableError("fail") from ValueError("boom")
 
         def after_attempt(outcome: AttemptOutcome) -> None:
-            after_attempt_calls.append(outcome.retry.count)
+            after_attempt_calls.append(outcome.attempt.number)
 
         def on_exhaustion(outcome: AttemptOutcome) -> str:
-            on_exhaustion_calls.append(outcome.retry.count)
+            on_exhaustion_calls.append(outcome.attempt.number)
             return "fallback"
 
         actual = call_with_retries(
@@ -827,7 +827,7 @@ class TestCallWithRetries(unittest.TestCase):
             max_attempts=6, min_delay_secs=0, initial_max_delay_secs=0, max_delay_secs=0, timeout_secs=1
         )
 
-        def fn(retry: Retry) -> str:
+        def fn(attempt: Attempt) -> str:
             raise RetryableError("fail") from ValueError("boom")
 
         def giveup(outcome: AttemptOutcome) -> object | None:
@@ -855,9 +855,9 @@ class TestCallWithRetries(unittest.TestCase):
         calls: list[int] = []
         on_exhaustion_calls: list[AttemptOutcome] = []
 
-        def fn(retry: Retry) -> str:
-            calls.append(retry.count)
-            if retry.count == 1:
+        def fn(attempt: Attempt) -> str:
+            calls.append(attempt.number)
+            if attempt.number == 1:
                 raise RetryableError("fail", retry_immediately_once=True) from ValueError("boom")
             return "ok"
 
@@ -876,8 +876,8 @@ class TestCallWithRetries(unittest.TestCase):
         self.assertEqual(1, retry_policy.max_attempts)
         mock_log = MagicMock(spec=Logger)
 
-        def fn(retry: Retry) -> None:
-            self.assertEqual(1, retry.count)
+        def fn(attempt: Attempt) -> None:
+            self.assertEqual(1, attempt.number)
             raise RetryableError("fail") from ValueError("boom")
 
         with self.assertRaises(ValueError):
@@ -900,7 +900,7 @@ class TestCallWithRetries(unittest.TestCase):
         timing = RetryTiming.make_from(threading.Event()).copy(monotonic_ns=monotonic_ns)
         retry_policy = retry_policy.copy(timing=timing)
 
-        def fn(retry: Retry) -> None:
+        def fn(attempt: Attempt) -> None:
             raise RetryableError("fail", retry_immediately_once=True) from ValueError("boom")
 
         with self.assertRaises(ValueError):
@@ -921,7 +921,7 @@ class TestCallWithRetries(unittest.TestCase):
         )
         mock_log = MagicMock(spec=Logger)
 
-        def fn(retry: Retry) -> None:
+        def fn(attempt: Attempt) -> None:
             raise RetryableError("fail", retry_immediately_once=True) from ValueError("boom")
 
         with self.assertRaises(ValueError):
@@ -936,8 +936,8 @@ class TestCallWithRetries(unittest.TestCase):
     def test_default_format_msg(self) -> None:
         """Checks that the default formatter leaves a space before the retry count."""
         logconfig = RetryLogConfig()
-        retry = Retry(1, 0, 0, 0, 0, RetryPolicy(logconfig=logconfig), None, None)
-        outcome = AttemptOutcome(retry, False, False, False, None, 0, 0, RetryableError(display_msg="connect"))
+        attempt = Attempt(1, 0, 0, 0, 0, RetryPolicy(logconfig=logconfig), None, None)
+        outcome = AttemptOutcome(attempt, False, False, False, None, 0, 0, RetryableError(display_msg="connect"))
         self.assertEqual("Retrying connect ", logconfig.format_msg(outcome))
 
     def test_call_with_retries_format_msg_receives_outcome(self) -> None:
@@ -961,8 +961,8 @@ class TestCallWithRetries(unittest.TestCase):
         )
         mock_log = MagicMock(spec=Logger)
 
-        def fn(retry: Retry) -> None:
-            raise RetryableError("fail", retry_immediately_once=(retry.count == 1)) from ValueError("boom")
+        def fn(attempt: Attempt) -> None:
+            raise RetryableError("fail", retry_immediately_once=(attempt.number == 1)) from ValueError("boom")
 
         with self.assertRaises(ValueError):
             call_with_retries(
@@ -994,8 +994,8 @@ class TestCallWithRetries(unittest.TestCase):
         mock_log = MagicMock(spec=Logger)
         mock_log.isEnabledFor.return_value = True
 
-        def fn(retry: Retry) -> str:
-            if retry.count == 1:
+        def fn(attempt: Attempt) -> str:
+            if attempt.number == 1:
                 raise RetryableError("fail", retry_immediately_once=True) from ValueError("boom")
             return "ok"
 
@@ -1006,7 +1006,7 @@ class TestCallWithRetries(unittest.TestCase):
         self.assertEqual("Retrying [1/∞] in 0ns ...", info_call_args[2])
 
     def test_call_with_retries_before_attempt_can_delay_without_consuming_retry_count(self) -> None:
-        """Ensures before_attempt can delay an attempt without incrementing retry.count."""
+        """Ensures before_attempt can delay an attempt without incrementing attempt.number."""
         retry_policy = RetryPolicy(
             max_attempts=1,
             min_delay_secs=0,
@@ -1018,15 +1018,15 @@ class TestCallWithRetries(unittest.TestCase):
         sleeps: list[tuple[int, int]] = []
         fn_calls: list[int] = []
 
-        def before_attempt(retry: Retry) -> int:
-            before_attempt_calls.append(retry.count)
+        def before_attempt(attempt: Attempt) -> int:
+            before_attempt_calls.append(attempt.number)
             return 123
 
-        def sleep(sleep_nanos: int, retry: Retry) -> None:
-            sleeps.append((sleep_nanos, retry.count))
+        def sleep(sleep_nanos: int, attempt: Attempt) -> None:
+            sleeps.append((sleep_nanos, attempt.number))
 
-        def fn(retry: Retry) -> str:
-            fn_calls.append(retry.count)
+        def fn(attempt: Attempt) -> str:
+            fn_calls.append(attempt.number)
             return "ok"
 
         retry_policy = retry_policy.copy(timing=RetryTiming(sleep=sleep))
@@ -1036,7 +1036,7 @@ class TestCallWithRetries(unittest.TestCase):
         self.assertEqual([(123, 1)], sleeps)
 
     def test_call_with_retries_before_attempt_is_invoked_for_each_attempt(self) -> None:
-        """Ensures before_attempt runs before each fn(retry) invocation, including retries."""
+        """Ensures before_attempt runs before each fn(attempt) invocation, including retries."""
         retry_policy = RetryPolicy(
             max_attempts=2,
             min_delay_secs=0,
@@ -1047,18 +1047,18 @@ class TestCallWithRetries(unittest.TestCase):
         before_attempt_calls: list[int] = []
         fn_calls: list[int] = []
 
-        def before_attempt(retry: Retry) -> int:
-            before_attempt_calls.append(retry.count)
-            return 0 if retry.count == 1 else 7
+        def before_attempt(attempt: Attempt) -> int:
+            before_attempt_calls.append(attempt.number)
+            return 0 if attempt.number == 1 else 7
 
         sleeps: list[int] = []
 
-        def sleep(sleep_nanos: int, _retry: Retry) -> None:
+        def sleep(sleep_nanos: int, _attempt: Attempt) -> None:
             sleeps.append(sleep_nanos)
 
-        def fn(retry: Retry) -> str:
-            fn_calls.append(retry.count)
-            if retry.count == 1:
+        def fn(attempt: Attempt) -> str:
+            fn_calls.append(attempt.number)
+            if attempt.number == 1:
                 raise RetryableError("fail", retry_immediately_once=False)
             return "ok"
 
@@ -1083,21 +1083,21 @@ class TestCallWithRetries(unittest.TestCase):
         wrapper_calls: list[int] = []
         sleeps: list[int] = []
 
-        def before_attempt_wrapper(retry: Retry) -> int:
-            wrapper_calls.append(retry.count)
-            return before_attempt_noop(retry)
+        def before_attempt_wrapper(attempt: Attempt) -> int:
+            wrapper_calls.append(attempt.number)
+            return before_attempt_noop(attempt)
 
         monotonic_ns = MagicMock(side_effect=[1_000, 1_234])
         retry_policy = retry_policy.copy(
-            timing=RetryTiming(monotonic_ns=monotonic_ns, sleep=lambda sleep_nanos, _retry: sleeps.append(sleep_nanos))
+            timing=RetryTiming(monotonic_ns=monotonic_ns, sleep=lambda sleep_nanos, _attempt: sleeps.append(sleep_nanos))
         )
 
-        def fn(retry: Retry) -> str:
-            self.assertEqual(1_000, retry.call_start_time_nanos)
-            self.assertEqual(1_000, retry.before_attempt_start_time_nanos)
-            self.assertEqual(1_234, retry.attempt_start_time_nanos)
-            self.assertEqual(234, retry.before_attempt_sleep_nanos())
-            self.assertEqual(234, retry.idle_nanos)
+        def fn(attempt: Attempt) -> str:
+            self.assertEqual(1_000, attempt.call_start_time_nanos)
+            self.assertEqual(1_000, attempt.before_attempt_start_time_nanos)
+            self.assertEqual(1_234, attempt.attempt_start_time_nanos)
+            self.assertEqual(234, attempt.before_attempt_sleep_nanos())
+            self.assertEqual(234, attempt.idle_nanos)
             return "ok"
 
         self.assertEqual(
@@ -1118,33 +1118,33 @@ class TestCallWithRetries(unittest.TestCase):
         retry_policy = RetryPolicy.no_retries()
         sleeps: list[int] = []
 
-        def before_attempt(_retry: Retry) -> int:
+        def before_attempt(_attempt: Attempt) -> int:
             return -1
 
-        def sleep(sleep_nanos: int, _retry: Retry) -> None:
+        def sleep(sleep_nanos: int, _attempt: Attempt) -> None:
             sleeps.append(sleep_nanos)
 
         retry_policy = retry_policy.copy(timing=RetryTiming(sleep=sleep))
         with self.assertRaises(AssertionError):
-            call_with_retries(lambda _retry: "ok", policy=retry_policy, before_attempt=before_attempt, log=None)
+            call_with_retries(lambda _attempt: "ok", policy=retry_policy, before_attempt=before_attempt, log=None)
         self.assertEqual([], sleeps)
 
-    def test_retry_before_attempt_time_nanos_matches_attempt_start_without_sleep(self) -> None:
-        """Ensures Retry captures before_attempt_time_nanos when before_attempt returns 0."""
+    def test_attempt_before_attempt_time_nanos_matches_attempt_start_without_sleep(self) -> None:
+        """Ensures Attempt captures before_attempt_time_nanos when before_attempt returns 0."""
         retry_policy = RetryPolicy.no_retries()
 
-        def before_attempt(_retry: Retry) -> int:
+        def before_attempt(_attempt: Attempt) -> int:
             return 0
 
         monotonic_ns = MagicMock(side_effect=[1_000, 1_000])
-        retry_policy = retry_policy.copy(timing=RetryTiming(monotonic_ns=monotonic_ns, sleep=lambda _nanos, _retry: None))
+        retry_policy = retry_policy.copy(timing=RetryTiming(monotonic_ns=monotonic_ns, sleep=lambda _nanos, _attempt: None))
 
-        def fn(retry: Retry) -> int:
-            self.assertEqual(1_000, retry.call_start_time_nanos)
-            self.assertEqual(1_000, retry.before_attempt_start_time_nanos)
-            self.assertEqual(1_000, retry.attempt_start_time_nanos)
-            self.assertEqual(0, retry.before_attempt_sleep_nanos())
-            self.assertEqual(0, retry.idle_nanos)
+        def fn(attempt: Attempt) -> int:
+            self.assertEqual(1_000, attempt.call_start_time_nanos)
+            self.assertEqual(1_000, attempt.before_attempt_start_time_nanos)
+            self.assertEqual(1_000, attempt.attempt_start_time_nanos)
+            self.assertEqual(0, attempt.before_attempt_sleep_nanos())
+            self.assertEqual(0, attempt.idle_nanos)
             return 123
 
         self.assertEqual(
@@ -1153,22 +1153,22 @@ class TestCallWithRetries(unittest.TestCase):
         )
         self.assertEqual(2, monotonic_ns.call_count)
 
-    def test_retry_before_attempt_sleep_nanos_reflects_time_elapsed_until_fn(self) -> None:
+    def test_attempt_before_attempt_sleep_nanos_reflects_time_elapsed_until_fn(self) -> None:
         """Ensures before_attempt_sleep_nanos is attempt_start_time - before_attempt_time."""
         retry_policy = RetryPolicy.no_retries()
 
-        def before_attempt(_retry: Retry) -> int:
+        def before_attempt(_attempt: Attempt) -> int:
             return 123
 
         monotonic_ns = MagicMock(side_effect=[1_000, 2_000])
-        retry_policy = retry_policy.copy(timing=RetryTiming(monotonic_ns=monotonic_ns, sleep=lambda _nanos, _retry: None))
+        retry_policy = retry_policy.copy(timing=RetryTiming(monotonic_ns=monotonic_ns, sleep=lambda _nanos, _attempt: None))
 
-        def fn(retry: Retry) -> int:
-            self.assertEqual(1_000, retry.call_start_time_nanos)
-            self.assertEqual(1_000, retry.before_attempt_start_time_nanos)
-            self.assertEqual(2_000, retry.attempt_start_time_nanos)
-            self.assertEqual(1_000, retry.before_attempt_sleep_nanos())
-            self.assertEqual(1_000, retry.idle_nanos)
+        def fn(attempt: Attempt) -> int:
+            self.assertEqual(1_000, attempt.call_start_time_nanos)
+            self.assertEqual(1_000, attempt.before_attempt_start_time_nanos)
+            self.assertEqual(2_000, attempt.attempt_start_time_nanos)
+            self.assertEqual(1_000, attempt.before_attempt_sleep_nanos())
+            self.assertEqual(1_000, attempt.idle_nanos)
             return 456
 
         self.assertEqual(
@@ -1176,8 +1176,8 @@ class TestCallWithRetries(unittest.TestCase):
             call_with_retries(fn, policy=retry_policy, before_attempt=before_attempt, log=None),
         )
 
-    def test_retry_idle_nanos_includes_retry_sleep_nanos(self) -> None:
-        """Ensures Retry.idle_nanos includes retry-loop sleep_nanos on subsequent attempts."""
+    def test_attempt_idle_nanos_includes_retry_sleep_nanos(self) -> None:
+        """Ensures Attempt.idle_nanos includes retry-loop sleep_nanos on subsequent attempts."""
         retry_policy = RetryPolicy(
             max_attempts=2,
             min_delay_secs=0,
@@ -1186,16 +1186,16 @@ class TestCallWithRetries(unittest.TestCase):
             timeout_secs=10,
         )
         sleeps: list[tuple[int, int]] = []
-        retry_idle_nanos: list[tuple[int, int]] = []
+        attempt_idle_nanos: list[tuple[int, int]] = []
 
-        def sleep(sleep_nanos: int, retry: Retry) -> None:
-            sleeps.append((sleep_nanos, retry.count))
+        def sleep(sleep_nanos: int, attempt: Attempt) -> None:
+            sleeps.append((sleep_nanos, attempt.number))
 
         retry_policy = retry_policy.copy(timing=RetryTiming(monotonic_ns=lambda: 0, sleep=sleep))
 
-        def fn(retry: Retry) -> str:
-            retry_idle_nanos.append((retry.count, retry.idle_nanos))
-            if retry.count == 1:
+        def fn(attempt: Attempt) -> str:
+            attempt_idle_nanos.append((attempt.number, attempt.idle_nanos))
+            if attempt.number == 1:
                 raise RetryableError("fail") from ValueError("boom")
             return "ok"
 
@@ -1209,7 +1209,7 @@ class TestCallWithRetries(unittest.TestCase):
             ),
         )
         self.assertEqual([(11, 1)], sleeps)
-        self.assertEqual([(1, 0), (2, 11)], retry_idle_nanos)
+        self.assertEqual([(1, 0), (2, 11)], attempt_idle_nanos)
 
     def test_call_with_retries_after_attempt_success(self) -> None:
         """Ensures after_attempt is invoked for both retries and final success with correct flags."""
@@ -1222,9 +1222,9 @@ class TestCallWithRetries(unittest.TestCase):
         )
         events: list[AttemptOutcome] = []
 
-        def fn(retry: Retry) -> str:
+        def fn(attempt: Attempt) -> str:
             # Fail twice, then succeed.
-            if retry.count <= 2:
+            if attempt.number <= 2:
                 raise RetryableError("fail", retry_immediately_once=True) from ValueError("boom")
             return "ok"
 
@@ -1232,7 +1232,7 @@ class TestCallWithRetries(unittest.TestCase):
             events.append(outcome)
             self.assertFalse(outcome.is_terminated)
             self.assertIsNone(outcome.giveup_reason)
-            self.assertIsNone(outcome.retry.log)
+            self.assertIsNone(outcome.attempt.log)
 
         final_result = call_with_retries(fn, policy=retry_policy, after_attempt=after_attempt, log=None)
         self.assertEqual("ok", final_result)
@@ -1241,19 +1241,19 @@ class TestCallWithRetries(unittest.TestCase):
         self.assertEqual(3, len(events))
 
         # All intermediate events must be failures (is_success=False, is_exhausted=False, error present).
-        for i, outcome in enumerate(events[:-1], start=1):
-            self.assertEqual(i, outcome.retry.count)
+        for attempt_number, outcome in enumerate(events[:-1], start=1):
+            self.assertEqual(attempt_number, outcome.attempt.number)
             self.assertFalse(outcome.is_success)
             self.assertFalse(outcome.is_exhausted)
             self.assertIsInstance(outcome.result, RetryableError)
             self.assertGreaterEqual(outcome.elapsed_nanos, 0)
             self.assertGreaterEqual(outcome.sleep_nanos, 0)
-            if i == 1:
+            if attempt_number == 1:
                 self.assertEqual(0, outcome.sleep_nanos)
 
         # The third attempt must succeed.
         outcome = events[-1]
-        self.assertEqual(3, outcome.retry.count)
+        self.assertEqual(3, outcome.attempt.number)
         self.assertTrue(outcome.is_success)
         self.assertFalse(outcome.is_exhausted)
         self.assertIsNone(outcome.giveup_reason)
@@ -1266,18 +1266,18 @@ class TestCallWithRetries(unittest.TestCase):
         retry_policy = RetryPolicy(max_attempts=2, max_delay_secs=0, timing=RetryTiming(monotonic_ns=lambda: 0))
         events: list[AttemptOutcome] = []
 
-        def fn(retry: Retry) -> None:
+        def fn(attempt: Attempt) -> None:
             raise RetryableError("fail", retry_immediately_once=True) from ValueError("boom")
 
         def after_attempt(outcome: AttemptOutcome) -> None:
             events.append(outcome)
             self.assertIsNone(outcome.giveup_reason)
-            self.assertIsNone(outcome.retry.log)
+            self.assertIsNone(outcome.attempt.log)
 
         with self.assertRaises(ValueError):
             call_with_retries(fn, policy=retry_policy, after_attempt=after_attempt, log=None)
 
-        self.assertEqual([1, 2], [event.retry.count for event in events])
+        self.assertEqual([1, 2], [event.attempt.number for event in events])
         outcome = events[-1]
         self.assertFalse(outcome.is_success)
         self.assertTrue(outcome.is_exhausted)
@@ -1318,14 +1318,14 @@ class TestCallWithRetries(unittest.TestCase):
             timeout_secs=10,
             reraise=False,
         )
-        seen_counts: list[int] = []
+        seen_attempt_numbers: list[int] = []
         seen_exhausted_flags: list[bool] = []
 
         def on_retryable_error(outcome: AttemptOutcome) -> None:
-            seen_counts.append(outcome.retry.count)
+            seen_attempt_numbers.append(outcome.attempt.number)
             seen_exhausted_flags.append(outcome.is_exhausted)
 
-        def fn(_retry: Retry) -> str:
+        def fn(_attempt: Attempt) -> str:
             raise RetryableError("fail") from ValueError("boom")
 
         with self.assertRaises(RetryExhaustedError):
@@ -1336,7 +1336,7 @@ class TestCallWithRetries(unittest.TestCase):
                 log=None,
             )
 
-        self.assertEqual([1, 2], seen_counts)
+        self.assertEqual([1, 2], seen_attempt_numbers)
         self.assertEqual([False, False], seen_exhausted_flags)
 
     def test_call_with_retries_termination_event_can_flip_between_checks(self) -> None:
@@ -1364,8 +1364,8 @@ class TestCallWithRetries(unittest.TestCase):
         calls: list[int] = []
         events: list[AttemptOutcome] = []
 
-        def fn(retry: Retry) -> None:
-            calls.append(retry.count)
+        def fn(attempt: Attempt) -> None:
+            calls.append(attempt.number)
             raise RetryableError("fail") from ValueError("boom")
 
         def after_attempt(outcome: AttemptOutcome) -> None:
@@ -1400,13 +1400,13 @@ class TestCallWithRetries(unittest.TestCase):
         events: list[AttemptOutcome] = []
         terminated: bool = False
 
-        def is_terminated(_retry: Retry) -> bool:
+        def is_terminated(_attempt: Attempt) -> bool:
             return terminated
 
         retry_policy = retry_policy.copy(timing=RetryTiming(is_terminated=is_terminated))
 
-        def fn(retry: Retry) -> str:
-            calls.append(retry.count)
+        def fn(attempt: Attempt) -> str:
+            calls.append(attempt.number)
             raise RetryableError("fail") from ValueError("boom")
 
         def after_attempt(outcome: AttemptOutcome) -> None:
@@ -1431,7 +1431,7 @@ class TestCallWithRetries(unittest.TestCase):
         self.assertFalse(events[0].is_terminated)
         self.assertTrue(events[1].is_exhausted)
         self.assertTrue(events[1].is_terminated)
-        self.assertEqual(1, events[1].retry.count)
+        self.assertEqual(1, events[1].attempt.number)
 
     def test_full_jitter_backoff_uses_curr_max_when_min_equals_curr_max(self) -> None:
         """Ensures full-jitter uses curr_max_delay_nanos directly when min==curr (perf path)."""
@@ -1447,9 +1447,9 @@ class TestCallWithRetries(unittest.TestCase):
         calls: list[int] = []
         events: list[AttemptOutcome] = []
 
-        def fn(retry: Retry) -> str:
-            calls.append(retry.count)
-            if retry.count == 1:
+        def fn(attempt: Attempt) -> str:
+            calls.append(attempt.number)
+            if attempt.number == 1:
                 raise RetryableError("fail") from ValueError("boom")
             return "ok"
 
@@ -1471,14 +1471,14 @@ class TestCallWithRetries(unittest.TestCase):
         self.assertEqual(2, len(events))
         self.assertEqual(retry_policy.min_delay_nanos, retry_policy.initial_max_delay_nanos)
         self.assertFalse(events[0].is_success)
-        self.assertEqual(1, events[0].retry.count)
+        self.assertEqual(1, events[0].attempt.number)
         self.assertEqual(retry_policy.initial_max_delay_nanos, events[0].sleep_nanos)
         self.assertTrue(events[1].is_success)
-        self.assertEqual(2, events[1].retry.count)
+        self.assertEqual(2, events[1].attempt.number)
         self.assertEqual(0, events[1].sleep_nanos)
         mock_sleep.assert_called_once()
         self.assertEqual(retry_policy.initial_max_delay_nanos, mock_sleep.call_args.args[0])
-        self.assertIs(events[0].retry, mock_sleep.call_args.args[1])
+        self.assertIs(events[0].attempt, mock_sleep.call_args.args[1])
         self.assertIs(logconfig, mock_sleep.call_args.args[1].policy.logconfig)
         rng.randint.assert_not_called()
 
@@ -1507,9 +1507,9 @@ class TestCallWithRetries(unittest.TestCase):
             def run_once() -> str:
                 calls: list[int] = []
 
-                def fn(retry: Retry) -> str:
-                    calls.append(retry.count)
-                    if retry.count == 1:
+                def fn(attempt: Attempt) -> str:
+                    calls.append(attempt.number)
+                    if attempt.number == 1:
                         raise RetryableError("fail") from ValueError("boom")
                     return "ok"
 
@@ -1526,9 +1526,9 @@ class TestCallWithRetries(unittest.TestCase):
             threadlocal.rng = original_rng
 
     def test_repr_eq_hash(self) -> None:
-        """Validates Retry/AttemptOutcome semantics for __repr__, __eq__, __ne__  and __hash__."""
-        retry_a = Retry(
-            count=1,
+        """Validates Attempt/AttemptOutcome semantics for __repr__, __eq__, __ne__  and __hash__."""
+        attempt_a = Attempt(
+            number=1,
             call_start_time_nanos=123,
             before_attempt_start_time_nanos=123,
             attempt_start_time_nanos=123,
@@ -1537,8 +1537,8 @@ class TestCallWithRetries(unittest.TestCase):
             log=None,
             call_context=None,
         )
-        retry_b = Retry(
-            count=1,
+        attempt_b = Attempt(
+            number=1,
             call_start_time_nanos=123,
             before_attempt_start_time_nanos=123,
             attempt_start_time_nanos=123,
@@ -1547,8 +1547,8 @@ class TestCallWithRetries(unittest.TestCase):
             log=MagicMock(spec=Logger),
             call_context=None,
         )
-        retry_c = Retry(
-            count=2,
+        attempt_c = Attempt(
+            number=2,
             call_start_time_nanos=123,
             before_attempt_start_time_nanos=123,
             attempt_start_time_nanos=123,
@@ -1558,24 +1558,24 @@ class TestCallWithRetries(unittest.TestCase):
             call_context=None,
         )
 
-        retry_repr = repr(retry_a)
-        self.assertIn("Retry(", retry_repr)
-        self.assertNotIn("policy", retry_repr)
-        self.assertNotIn("logconfig", retry_repr)
-        self.assertEqual(retry_a, retry_a)
-        self.assertFalse(retry_a != retry_a)
-        retry_copy = retry_a.copy()
-        self.assertFalse(retry_a == retry_copy)
-        self.assertNotEqual(retry_a, retry_copy)
-        self.assertNotEqual(retry_copy, retry_a)
-        self.assertNotEqual(retry_a, retry_b)
-        self.assertNotEqual(retry_a, retry_c)
-        self.assertEqual(3, len({retry_a, retry_b, retry_c}))
-        self.assertNotEqual(retry_a, object())
-        self.assertFalse(retry_a == (retry_a.count, retry_a.call_start_time_nanos))
+        attempt_repr = repr(attempt_a)
+        self.assertIn("Attempt(", attempt_repr)
+        self.assertNotIn("policy", attempt_repr)
+        self.assertNotIn("logconfig", attempt_repr)
+        self.assertEqual(attempt_a, attempt_a)
+        self.assertFalse(attempt_a != attempt_a)
+        attempt_copy = attempt_a.copy()
+        self.assertFalse(attempt_a == attempt_copy)
+        self.assertNotEqual(attempt_a, attempt_copy)
+        self.assertNotEqual(attempt_copy, attempt_a)
+        self.assertNotEqual(attempt_a, attempt_b)
+        self.assertNotEqual(attempt_a, attempt_c)
+        self.assertEqual(3, len({attempt_a, attempt_b, attempt_c}))
+        self.assertNotEqual(attempt_a, object())
+        self.assertFalse(attempt_a == (attempt_a.number, attempt_a.call_start_time_nanos))
 
         outcome_a = AttemptOutcome(
-            retry=retry_a,
+            attempt=attempt_a,
             is_success=False,
             is_exhausted=False,
             is_terminated=False,
@@ -1586,10 +1586,10 @@ class TestCallWithRetries(unittest.TestCase):
         )
         outcome_b = outcome_a.copy(result="different")
         outcome_c = outcome_a.copy(sleep_nanos=8)
-        outcome_d = outcome_a.copy(retry=retry_b)
+        outcome_d = outcome_a.copy(attempt=attempt_b)
 
         outcome_repr = repr(outcome_a)
-        self.assertIn("AttemptOutcome(", outcome_repr)
+        self.assertIn("AttemptOutcome(attempt=Attempt(", outcome_repr)
         self.assertNotIn("result", outcome_repr)
         self.assertNotIn("log", outcome_repr)
         self.assertEqual(outcome_a, outcome_a)
@@ -1603,7 +1603,7 @@ class TestCallWithRetries(unittest.TestCase):
         self.assertNotEqual(outcome_a, outcome_d)
         self.assertEqual(4, len({outcome_a, outcome_b, outcome_c, outcome_d}))
         self.assertNotEqual(outcome_a, object())
-        self.assertFalse(outcome_a == (outcome_a.retry, outcome_a.elapsed_nanos, outcome_a.sleep_nanos))
+        self.assertFalse(outcome_a == (outcome_a.attempt, outcome_a.elapsed_nanos, outcome_a.sleep_nanos))
 
     def test_multi_after_attempt_can_be_passed_as_after_attempt(self) -> None:
         """Ensures multi_after_attempt() composes multiple after_attempt handlers for call_with_retries()."""
@@ -1618,9 +1618,9 @@ class TestCallWithRetries(unittest.TestCase):
         after_attempt2: list[bool] = []
         calls: list[int] = []
 
-        def fn(retry: Retry) -> str:
-            calls.append(retry.count)
-            if retry.count == 1:
+        def fn(attempt: Attempt) -> str:
+            calls.append(attempt.number)
+            if attempt.number == 1:
                 raise RetryableError("fail", retry_immediately_once=True) from ValueError("boom")
             return "ok"
 
@@ -1648,8 +1648,8 @@ class TestCallWithRetries(unittest.TestCase):
         self.assertIs(after_attempt_log_failure, multi_after_attempt([after_attempt_log_failure]))
 
     def test_any_giveup(self) -> None:
-        retry = Retry(
-            count=1,
+        attempt = Attempt(
+            number=1,
             call_start_time_nanos=1,
             before_attempt_start_time_nanos=1,
             attempt_start_time_nanos=1,
@@ -1659,7 +1659,7 @@ class TestCallWithRetries(unittest.TestCase):
             call_context=None,
         )
         outcome = AttemptOutcome(
-            retry=retry,
+            attempt=attempt,
             is_success=False,
             is_exhausted=False,
             is_terminated=False,
@@ -1695,8 +1695,8 @@ class TestCallWithRetries(unittest.TestCase):
         self.assertEqual("", giveup(outcome))
 
     def test_all_giveup(self) -> None:
-        retry = Retry(
-            count=1,
+        attempt = Attempt(
+            number=1,
             call_start_time_nanos=0,
             before_attempt_start_time_nanos=0,
             attempt_start_time_nanos=0,
@@ -1706,7 +1706,7 @@ class TestCallWithRetries(unittest.TestCase):
             call_context=None,
         )
         outcome = AttemptOutcome(
-            retry=retry,
+            attempt=attempt,
             is_success=False,
             is_exhausted=False,
             is_terminated=False,
@@ -1764,8 +1764,8 @@ class TestCallWithRetries(unittest.TestCase):
 
     def test_backoff_context_repr_eq_hash(self) -> None:
         """Validates BackoffContext semantics for __repr__, __eq__, __ne__ and __hash__."""
-        retry = Retry(
-            count=1,
+        attempt = Attempt(
+            number=1,
             call_start_time_nanos=123,
             before_attempt_start_time_nanos=123,
             attempt_start_time_nanos=123,
@@ -1777,12 +1777,12 @@ class TestCallWithRetries(unittest.TestCase):
         err = RetryableError("boom")
         rng = random.Random(0)
 
-        context_a = BackoffContext(retry, 123, rng, 5, err)
+        context_a = BackoffContext(attempt, 123, rng, 5, err)
         context_b = context_a.copy(elapsed_nanos=6)
-        context_c = BackoffContext(retry, 123, rng, 5, err)
+        context_c = BackoffContext(attempt, 123, rng, 5, err)
 
         expected = (
-            "BackoffContext(retry=Retry(count=1, call_start_time_nanos=123, before_attempt_start_time_nanos=123, "
+            "BackoffContext(attempt=Attempt(number=1, call_start_time_nanos=123, before_attempt_start_time_nanos=123, "
             "attempt_start_time_nanos=123, idle_nanos=0), "
             "curr_max_delay_nanos=123, elapsed_nanos=5)"
         )
@@ -1801,7 +1801,7 @@ class TestCallWithRetries(unittest.TestCase):
         self.assertNotEqual(context_a, context_c)
         self.assertEqual(3, len({context_a, context_b, context_c}))
         self.assertNotEqual(context_a, object())
-        self.assertFalse(context_a == (context_a.retry, context_a.curr_max_delay_nanos, context_a.elapsed_nanos))
+        self.assertFalse(context_a == (context_a.attempt, context_a.curr_max_delay_nanos, context_a.elapsed_nanos))
         self.assertEqual(object.__hash__(context_a), hash(context_a))
 
 
@@ -1860,7 +1860,7 @@ class TestRetryLogConfigCopy(unittest.TestCase):
         logconfig = RetryLogConfig(
             display_msg="Retrying",
             dots=" ...",
-            format_msg=lambda outcome: outcome.retry.policy.logconfig.display_msg,
+            format_msg=lambda outcome: outcome.attempt.policy.logconfig.display_msg,
             format_duration=lambda nanos: f"{nanos}ns",
             info_loglevel=logging.INFO,
             warning_loglevel=logging.WARNING,
@@ -1945,15 +1945,15 @@ class TestRetryTemplateCall(unittest.TestCase):
         """Checks that the operation name survives a retry and overrides apply to just one call."""
         seen: list[object] = []
 
-        def fn(retry: Retry) -> object:
-            if retry.count == 1:
+        def fn(attempt: Attempt) -> object:
+            if attempt.number == 1:
                 raise RetryableError("transient")
-            return retry.call_context
+            return attempt.call_context
 
         template: RetryTemplate[object] = RetryTemplate(
             policy=RetryPolicy(max_attempts=2, max_delay_secs=0),
             call_context="replicate",
-            after_attempt=lambda outcome: seen.append(outcome.retry.call_context),
+            after_attempt=lambda outcome: seen.append(outcome.attempt.call_context),
         )
         self.assertEqual("snapshot", template.call_with_retries(fn, call_context="snapshot"))
         self.assertEqual(["snapshot", "snapshot"], seen)
@@ -1970,9 +1970,9 @@ class TestRetryTemplateCall(unittest.TestCase):
         """Ensures RetryTemplate instances are callable and execute call_with_retries() with their own parameters."""
         calls: list[int] = []
 
-        def fn(retry: Retry) -> str:
-            calls.append(retry.count)
-            if retry.count == 1:
+        def fn(attempt: Attempt) -> str:
+            calls.append(attempt.number)
+            if attempt.number == 1:
                 raise RetryableError("transient")
             return "ok"
 
@@ -1993,7 +1993,7 @@ class TestRetryTemplateCall(unittest.TestCase):
 
         retrying: RetryTemplate = RetryTemplate(policy=retry_policy, after_attempt=after_attempt, log=None)
 
-        def _fn(retry: Retry) -> str:
+        def _fn(attempt: Attempt) -> str:
             return "hello"
 
         actual1: str = retrying.copy(fn=_fn)()
@@ -2008,7 +2008,7 @@ class TestRetryTemplateCall(unittest.TestCase):
         actual4: str = retrying.call_with_retries(_fn, policy=None)
         self.assertEqual("hello", actual4)
 
-        actual5: str = retrying.call_with_retries(lambda retry: "hello", log=NO_LOGGER)
+        actual5: str = retrying.call_with_retries(lambda attempt: "hello", log=NO_LOGGER)
         self.assertEqual("hello", actual5)
 
         self.assertIsNotNone(str(retrying))
@@ -2080,8 +2080,8 @@ class TestAttemptOutcomeCopy(unittest.TestCase):
     def test_copy_overrides_selected_fields(self) -> None:
         """Ensures copy() correctly overrides selected fields while preserving others."""
         original_log = MagicMock(spec=Logger)
-        original_retry = Retry(
-            count=1,
+        original_attempt = Attempt(
+            number=1,
             call_start_time_nanos=100,
             before_attempt_start_time_nanos=100,
             attempt_start_time_nanos=100,
@@ -2091,7 +2091,7 @@ class TestAttemptOutcomeCopy(unittest.TestCase):
             call_context=None,
         )
         original = AttemptOutcome(
-            retry=original_retry,
+            attempt=original_attempt,
             is_success=False,
             is_exhausted=False,
             is_terminated=False,
@@ -2101,8 +2101,8 @@ class TestAttemptOutcomeCopy(unittest.TestCase):
             result=RetryableError("result"),
         )
 
-        copied_retry = Retry(
-            count=2,
+        copied_attempt = Attempt(
+            number=2,
             call_start_time_nanos=200,
             before_attempt_start_time_nanos=200,
             attempt_start_time_nanos=200,
@@ -2112,7 +2112,7 @@ class TestAttemptOutcomeCopy(unittest.TestCase):
             call_context=None,
         )
         copied = original.copy(
-            retry=copied_retry,
+            attempt=copied_attempt,
             is_success=True,
             is_exhausted=True,
             is_terminated=True,
@@ -2123,28 +2123,30 @@ class TestAttemptOutcomeCopy(unittest.TestCase):
         )
 
         self.assertIsNot(original, copied)
-        self.assertIs(original_retry, original.retry)
+        self.assertIs(original_attempt, original.attempt)
+        self.assertEqual(2, original_attempt.copy(number=2).number)
+        self.assertEqual(1, original_attempt.number)
         self.assertFalse(original.is_success)
         self.assertFalse(original.is_exhausted)
         self.assertFalse(original.is_terminated)
         self.assertIsNone(original.giveup_reason)
         self.assertEqual(123, original.elapsed_nanos)
         self.assertEqual(456, original.sleep_nanos)
-        self.assertIs(original_log, original.retry.log)
+        self.assertIs(original_log, original.attempt.log)
 
-        self.assertIs(copied_retry, copied.retry)
+        self.assertIs(copied_attempt, copied.attempt)
         self.assertTrue(copied.is_success)
         self.assertTrue(copied.is_exhausted)
         self.assertTrue(copied.is_terminated)
         self.assertEqual("done", copied.giveup_reason)
         self.assertEqual(999, copied.elapsed_nanos)
         self.assertEqual(0, copied.sleep_nanos)
-        self.assertIsNone(copied.retry.log)
+        self.assertIsNone(copied.attempt.log)
 
     def test_attempt_elapsed_nanos(self) -> None:
         """Computes per-attempt duration as attempt_end - attempt_start using nanosecond timestamps."""
-        retry = Retry(
-            count=1,
+        attempt = Attempt(
+            number=1,
             call_start_time_nanos=100,
             before_attempt_start_time_nanos=150,
             attempt_start_time_nanos=150,
@@ -2154,7 +2156,7 @@ class TestAttemptOutcomeCopy(unittest.TestCase):
             call_context=None,
         )
         outcome = AttemptOutcome(
-            retry=retry,
+            attempt=attempt,
             is_success=True,
             is_exhausted=False,
             is_terminated=False,

@@ -85,7 +85,7 @@ from bzfs_main.util.connection import (
     ConnectionPools,
 )
 from bzfs_main.util.retry import (
-    Retry,
+    Attempt,
     RetryableError,
     RetryPolicy,
     RetryTerminationError,
@@ -1570,8 +1570,8 @@ class TestJobMethods(AbstractTestCase):
                 job,
                 src_dataset,
                 tid="1/1",
-                retry=Retry(
-                    count=1,
+                attempt=Attempt(
+                    number=1,
                     call_start_time_nanos=0,
                     before_attempt_start_time_nanos=0,
                     attempt_start_time_nanos=0,

@@ -51,7 +51,7 @@ from bzfs_tests.tools import (
 
 if TYPE_CHECKING:  # pragma: no cover - for type hints only
     from bzfs_main.util.retry import (
-        Retry,
+        Attempt,
     )
 
 
@@ -82,7 +82,7 @@ class TestProcessDatasetsInParallel(unittest.TestCase):
             self.submitted.append(dataset)
 
     def test_basic(self) -> None:
-        def submit_no_skiptree(dataset: str, tid: str, retry: Retry) -> bool:
+        def submit_no_skiptree(dataset: str, tid: str, attempt: Attempt) -> bool:
             self.append_submission(dataset)
             return True
 
@@ -96,7 +96,7 @@ class TestProcessDatasetsInParallel(unittest.TestCase):
         self.assertListEqual([], self.submitted)
 
     def test_submit_no_skiptree(self) -> None:
-        def submit_no_skiptree(dataset: str, tid: str, retry: Retry) -> bool:
+        def submit_no_skiptree(dataset: str, tid: str, attempt: Attempt) -> bool:
             self.append_submission(dataset)
             return True
 
@@ -121,7 +121,7 @@ class TestProcessDatasetsInParallel(unittest.TestCase):
                 self.assertListEqual(["a1", "a1/b1", "a2"], sorted(self.submitted))
 
     def test_submit_skiptree(self) -> None:
-        def submit_skiptree(dataset: str, tid: str, retry: Retry) -> bool:
+        def submit_skiptree(dataset: str, tid: str, attempt: Attempt) -> bool:
             self.append_submission(dataset)
             return False
 
@@ -141,7 +141,7 @@ class TestProcessDatasetsInParallel(unittest.TestCase):
                 self.assertListEqual(["a1", "a2"], sorted(self.submitted))
 
     def test_submit_zero_datasets(self) -> None:
-        def submit_no_skiptree(dataset: str, tid: str, retry: Retry) -> bool:
+        def submit_no_skiptree(dataset: str, tid: str, attempt: Attempt) -> bool:
             self.append_submission(dataset)
             return True
 
@@ -157,7 +157,7 @@ class TestProcessDatasetsInParallel(unittest.TestCase):
         self.assertListEqual([], sorted(self.submitted))
 
     def test_submit_timeout_with_skip_on_error_is_fail(self) -> None:
-        def submit_raise_timeout(dataset: str, tid: str, retry: Retry) -> bool:
+        def submit_raise_timeout(dataset: str, tid: str, attempt: Attempt) -> bool:
             self.append_submission(dataset)
             raise subprocess.TimeoutExpired("submit_raise_timeout", 10)
 
@@ -176,7 +176,7 @@ class TestProcessDatasetsInParallel(unittest.TestCase):
         self.assertListEqual(["a1"], sorted(self.submitted))
 
     def test_submit_timeout_with_skip_on_error_is_not_fail(self) -> None:
-        def submit_raise_timeout(dataset: str, tid: str, retry: Retry) -> bool:
+        def submit_raise_timeout(dataset: str, tid: str, attempt: Attempt) -> bool:
             self.append_submission(dataset)
             raise subprocess.TimeoutExpired("submit_raise_timeout", 10)
 
@@ -199,7 +199,7 @@ class TestProcessDatasetsInParallel(unittest.TestCase):
         cancellation loop iterates at least once.
         """
 
-        def process(dataset: str, tid: str, retry: Retry) -> bool:
+        def process(dataset: str, tid: str, attempt: Attempt) -> bool:
             self.append_submission(dataset)
             if dataset == "a":
                 raise subprocess.CalledProcessError(1, "cmd")
@@ -232,7 +232,7 @@ class TestProcessDatasetsInParallel(unittest.TestCase):
         mock_terminate.assert_called_once()
         self.assertTrue(mock_cancel.called, "Expected at least one Future.cancel() call")
 
-    def submit_raise_error(self, dataset: str, tid: str, retry: Retry) -> bool:
+    def submit_raise_error(self, dataset: str, tid: str, attempt: Attempt) -> bool:
         self.append_submission(dataset)
         raise subprocess.CalledProcessError(1, "foo_cmd")
 
@@ -261,7 +261,7 @@ class TestProcessDatasetsInParallel(unittest.TestCase):
         self.assertListEqual(["a1", "a2"], sorted(self.submitted))
 
     def test_submit_barriers0a_no_skiptree(self) -> None:
-        def submit_no_skiptree(dataset: str, tid: str, retry: Retry) -> bool:
+        def submit_no_skiptree(dataset: str, tid: str, attempt: Attempt) -> bool:
             self.append_submission(dataset)
             return True
 
@@ -279,7 +279,7 @@ class TestProcessDatasetsInParallel(unittest.TestCase):
         self.assertListEqual(src_datasets, sorted(self.submitted))
 
     def test_submit_barriers0a_with_skiptree(self) -> None:
-        def submit_with_skiptree(dataset: str, tid: str, retry: Retry) -> bool:
+        def submit_with_skiptree(dataset: str, tid: str, attempt: Attempt) -> bool:
             self.append_submission(dataset)
             return dataset != "a/b/c/0d"
 
@@ -297,7 +297,7 @@ class TestProcessDatasetsInParallel(unittest.TestCase):
         self.assertListEqual(["a/b/c", "a/b/c/0d", "a/b/c/1d"], sorted(self.submitted))
 
     def test_submit_barriers0b(self) -> None:
-        def submit_no_skiptree(dataset: str, tid: str, retry: Retry) -> bool:
+        def submit_no_skiptree(dataset: str, tid: str, attempt: Attempt) -> bool:
             self.append_submission(dataset)
             return True
 
@@ -314,7 +314,7 @@ class TestProcessDatasetsInParallel(unittest.TestCase):
         self.assertListEqual(src_datasets, sorted(self.submitted))
 
     def test_submit_barriers0c(self) -> None:
-        def submit_no_skiptree(dataset: str, tid: str, retry: Retry) -> bool:
+        def submit_no_skiptree(dataset: str, tid: str, attempt: Attempt) -> bool:
             self.append_submission(dataset)
             return True
 
@@ -331,7 +331,7 @@ class TestProcessDatasetsInParallel(unittest.TestCase):
         self.assertListEqual(src_datasets, sorted(self.submitted))
 
     def test_submit_barriers1(self) -> None:
-        def submit_no_skiptree(dataset: str, tid: str, retry: Retry) -> bool:
+        def submit_no_skiptree(dataset: str, tid: str, attempt: Attempt) -> bool:
             self.append_submission(dataset)
             return True
 
@@ -356,7 +356,7 @@ class TestProcessDatasetsInParallel(unittest.TestCase):
         self.assertListEqual(src_datasets, sorted(self.submitted))
 
     def test_submit_barriers2(self) -> None:
-        def submit_no_skiptree(dataset: str, tid: str, retry: Retry) -> bool:
+        def submit_no_skiptree(dataset: str, tid: str, attempt: Attempt) -> bool:
             self.append_submission(dataset)
             return True
 
@@ -381,7 +381,7 @@ class TestProcessDatasetsInParallel(unittest.TestCase):
         self.assertListEqual(src_datasets, sorted(self.submitted))
 
     def test_submit_barriers3(self) -> None:
-        def submit_no_skiptree(dataset: str, tid: str, retry: Retry) -> bool:
+        def submit_no_skiptree(dataset: str, tid: str, attempt: Attempt) -> bool:
             self.append_submission(dataset)
             return True
 

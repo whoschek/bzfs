@@ -161,7 +161,7 @@ from bzfs_main.util.parallel_tasktree_policy import (
     process_datasets_in_parallel_and_fault_tolerant,
 )
 from bzfs_main.util.retry import (
-    Retry,
+    Attempt,
     RetryableError,
     RetryTemplate,
     RetryTerminationError,
@@ -265,7 +265,7 @@ class Job:
         self.params: Params
         self.termination_event: Final[threading.Event] = termination_event or threading.Event()
 
-        def _on_before_attempt(_retry: Retry) -> None:
+        def _on_before_attempt(_attempt: Attempt) -> None:
             pass
 
         self.retry_timing: Final[RetryTiming] = RetryTiming.make_from(self.termination_event).copy(
@@ -896,7 +896,7 @@ class Job:
         basis_src_datasets_set: set[str] = set(basis_src_datasets)
         num_snapshots_found, num_snapshots_deleted = 0, 0
 
-        def delete_destination_snapshots(dst_dataset: str, tid: str, retry: Retry) -> bool:  # thread-safe
+        def delete_destination_snapshots(dst_dataset: str, tid: str, attempt: Attempt) -> bool:  # thread-safe
             src_dataset: str = replace_prefix(dst_dataset, old_prefix=dst.root_dataset, new_prefix=src.root_dataset)
             if src_dataset in basis_src_datasets_set and (are_bookmarks_enabled(p, src) or not p.delete_dst_bookmarks):
                 src_kind: str = kind
@@ -1374,10 +1374,10 @@ class Job:
         def _has_descendant_dataset(src_dataset: str) -> bool:
             return has_prefix(stale_src_datasets, prefix=src_dataset + "/", is_test_mode=self.is_test_mode)
 
-        def _process_dataset_fn(src_dataset: str, tid: str, retry: Retry) -> bool:
+        def _process_dataset_fn(src_dataset: str, tid: str, attempt: Attempt) -> bool:
             has_descendant_dataset: bool = _has_descendant_dataset(src_dataset)
             result: bool = replicate_dataset(
-                job=self, src_dataset=src_dataset, tid=tid, retry=retry, has_descendant_dataset=has_descendant_dataset
+                job=self, src_dataset=src_dataset, tid=tid, attempt=attempt, has_descendant_dataset=has_descendant_dataset
             )
             with done_src_datasets_lock:
                 done_src_datasets.append(src_dataset)  # record datasets that were actually replicated (not skipped)
@@ -1852,11 +1852,11 @@ class Job:
 
     def try_ssh_command_with_retries(self, *args: Any, **kwargs: Any) -> str | None:
         """Convenience method that auto-retries try_ssh_command() on failure."""
-        return self._retry_template().call_with_retries(fn=lambda retry: self.try_ssh_command(*args, **kwargs))
+        return self._retry_template().call_with_retries(fn=lambda attempt: self.try_ssh_command(*args, **kwargs))
 
     def run_ssh_command_with_retries(self, *args: Any, **kwargs: Any) -> str:
         """Convenience method that auto-retries run_ssh_command() on transport failure (not on remote command failure)."""
-        return self._retry_template().call_with_retries(fn=lambda retry: self.run_ssh_command(*args, **kwargs))
+        return self._retry_template().call_with_retries(fn=lambda attempt: self.run_ssh_command(*args, **kwargs))
 
     def maybe_inject_error(self, cmd: list[str], error_trigger: str | None = None) -> None:
         """For testing only; for unit tests to simulate errors during replication and test correct handling of them."""

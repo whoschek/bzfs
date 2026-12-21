@@ -27,7 +27,7 @@ Example usage:
 import logging
 from subprocess import DEVNULL, PIPE
 from bzfs_main.util.connection import ConnectionPool, create_simple_minijob, create_simple_miniremote
-from bzfs_main.util.retry import Retry, RetryPolicy, call_with_retries
+from bzfs_main.util.retry import Attempt, RetryPolicy, call_with_retries
 
 log = logging.getLogger(__name__)
 remote = create_simple_miniremote(log=log, ssh_user_host="alice@127.0.0.1")
@@ -42,7 +42,7 @@ try:
         timeout_secs=60,
     )
 
-    def run_cmd(retry: Retry) -> str:
+    def run_cmd(attempt: Attempt) -> str:
         with connection_pool.connection() as conn:
             stdout: str = conn.run_ssh_command(
                 cmd=["echo", "hello"], job=job, check=True, stdin=DEVNULL, stdout=PIPE, stderr=PIPE, text=True

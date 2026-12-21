@@ -26,7 +26,7 @@ from typing import (
 )
 
 from bzfs_main.util.retry import (
-    Retry,
+    Attempt,
     RetryableError,
     RetryExhaustedError,
     RetryPolicy,
@@ -84,13 +84,13 @@ class TestCallWithRetriesBenchmark(unittest.TestCase):
             timeout_secs=1000,
             reraise=False,
         )
-        retry_policy = retry_policy.copy(timing=retry_policy.timing.copy(on_before_attempt=lambda retry: None))
+        retry_policy = retry_policy.copy(timing=retry_policy.timing.copy(on_before_attempt=lambda attempt: None))
         iters = 0
 
-        def fn(retry: Retry) -> Any:
+        def fn(attempt: Attempt) -> Any:
             nonlocal iters
             iters += 1
-            if retry.count >= success_on:
+            if attempt.number >= success_on:
                 return None
             raise RetryableError("fail")
 

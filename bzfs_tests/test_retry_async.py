@@ -42,8 +42,8 @@ from bzfs_main.util.retry import (
     NO_CALL_CONTEXT,
     NO_LOGGER,
     AsyncRetryTemplate,
+    Attempt,
     AttemptOutcome,
-    Retry,
     RetryableError,
     RetryExhaustedError,
     RetryLogConfig,
@@ -123,8 +123,8 @@ class TestAsyncCallWithRetries(unittest.IsolatedAsyncioTestCase):
         sleep_nanos = 456_000_000
         expected_secs = sleep_nanos / 1_000_000_000
         timing = RetryTiming()
-        retry = Retry(
-            count=1,
+        attempt = Attempt(
+            number=1,
             call_start_time_nanos=0,
             before_attempt_start_time_nanos=0,
             attempt_start_time_nanos=0,
@@ -134,7 +134,7 @@ class TestAsyncCallWithRetries(unittest.IsolatedAsyncioTestCase):
             call_context=None,
         )
         with patch("asyncio.sleep", new=AsyncMock()) as mock_sleep:
-            await timing.sleep_async(sleep_nanos, retry)
+            await timing.sleep_async(sleep_nanos, attempt)
         mock_sleep.assert_awaited_once_with(expected_secs)
 
     async def test_call_with_retries_async_success_retries_and_sleeps(self) -> None:
@@ -150,17 +150,17 @@ class TestAsyncCallWithRetries(unittest.IsolatedAsyncioTestCase):
         events: list[AttemptOutcome] = []
         sleep_calls: list[tuple[int, int]] = []
 
-        async def fn(retry: Retry) -> str:
-            calls.append(retry.count)
-            if retry.count <= 2:
+        async def fn(attempt: Attempt) -> str:
+            calls.append(attempt.number)
+            if attempt.number <= 2:
                 raise RetryableError("fail", display_msg="connect") from ValueError("boom")
             return "ok"
 
         def after_attempt(outcome: AttemptOutcome) -> None:
             events.append(outcome)
 
-        async def fake_sleep_async(sleep_nanos: int, retry: Retry) -> None:
-            sleep_calls.append((sleep_nanos, retry.count))
+        async def fake_sleep_async(sleep_nanos: int, attempt: Attempt) -> None:
+            sleep_calls.append((sleep_nanos, attempt.number))
 
         mock_sleep_async = AsyncMock(side_effect=fake_sleep_async)
         retry_policy = retry_policy.copy(timing=RetryTiming().copy(sleep_async=mock_sleep_async))
@@ -179,16 +179,16 @@ class TestAsyncCallWithRetries(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(3, len(events))
         self.assertFalse(events[0].is_success)
         self.assertFalse(events[0].is_exhausted)
-        self.assertEqual(1, events[0].retry.count)
+        self.assertEqual(1, events[0].attempt.number)
         self.assertEqual(expected_sleep_nanos, events[0].sleep_nanos)
 
         self.assertFalse(events[1].is_success)
         self.assertFalse(events[1].is_exhausted)
-        self.assertEqual(2, events[1].retry.count)
+        self.assertEqual(2, events[1].attempt.number)
         self.assertEqual(expected_sleep_nanos, events[1].sleep_nanos)
 
         self.assertTrue(events[2].is_success)
-        self.assertEqual(3, events[2].retry.count)
+        self.assertEqual(3, events[2].attempt.number)
         self.assertEqual(0, events[2].sleep_nanos)
 
     async def test_call_with_retries_async_retry_immediately_once_skips_backoff_and_sleeps_zero(self) -> None:
@@ -198,8 +198,8 @@ class TestAsyncCallWithRetries(unittest.IsolatedAsyncioTestCase):
         calls: list[int] = []
         events: list[AttemptOutcome] = []
 
-        async def fn(retry: Retry) -> str:
-            calls.append(retry.count)
+        async def fn(attempt: Attempt) -> str:
+            calls.append(attempt.number)
             if len(calls) <= 2:
                 raise RetryableError("fail", retry_immediately_once=True) from ValueError("boom")
             return "ok"
@@ -210,14 +210,14 @@ class TestAsyncCallWithRetries(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual("ok", actual)
         self.assertEqual([1, 2, 3], calls)
-        self.assertEqual([1, 2, 3], [event.retry.count for event in events])
+        self.assertEqual([1, 2, 3], [event.attempt.number for event in events])
         self.assertFalse(events[0].is_success)
         self.assertFalse(events[0].is_exhausted)
         self.assertTrue(events[2].is_success)
         self.assertEqual([0, 11, 0], [event.sleep_nanos for event in events])
-        self.assertEqual([call(0, events[0].retry), call(11, events[1].retry)], mock_sleep_async.await_args_list)
+        self.assertEqual([call(0, events[0].attempt), call(11, events[1].attempt)], mock_sleep_async.await_args_list)
         backoff_strategy.assert_called_once()
-        self.assertIs(events[1].retry, backoff_strategy.call_args.args[0].retry)
+        self.assertIs(events[1].attempt, backoff_strategy.call_args.args[0].attempt)
 
     async def test_call_with_retries_async_after_attempt_retryable_error_on_failure_aborts(self) -> None:
         """Ensures raising RetryableError from after_attempt() on failure aborts without additional retries."""
@@ -225,12 +225,12 @@ class TestAsyncCallWithRetries(unittest.IsolatedAsyncioTestCase):
         fn_calls: list[int] = []
         after_attempt_calls: list[int] = []
 
-        async def fn(retry: Retry) -> None:
-            fn_calls.append(retry.count)
+        async def fn(attempt: Attempt) -> None:
+            fn_calls.append(attempt.number)
             raise RetryableError("attempt failed")
 
         def after_attempt(outcome: AttemptOutcome) -> None:
-            after_attempt_calls.append(outcome.retry.count)
+            after_attempt_calls.append(outcome.attempt.number)
             if not outcome.is_success and not outcome.is_exhausted:
                 raise RetryableError("after_attempt abort")
 
@@ -248,14 +248,14 @@ class TestAsyncCallWithRetries(unittest.IsolatedAsyncioTestCase):
         retry_policy = RetryPolicy(max_attempts=2, min_delay_secs=0, initial_max_delay_secs=0, max_delay_secs=0)
         events: list[tuple[bool, bool, int]] = []
 
-        async def fn(retry: Retry) -> str:
-            if retry.count == 1:
+        async def fn(attempt: Attempt) -> str:
+            if attempt.number == 1:
                 raise RetryableError("fail") from ValueError("boom")
             return "ok"
 
         async def after_attempt(outcome: AttemptOutcome) -> None:
             await asyncio.sleep(0)
-            events.append((outcome.is_success, outcome.is_exhausted, outcome.retry.count))
+            events.append((outcome.is_success, outcome.is_exhausted, outcome.attempt.number))
 
         actual = await call_with_retries_async(fn, policy=retry_policy, after_attempt=after_attempt, log=None)
 
@@ -267,12 +267,12 @@ class TestAsyncCallWithRetries(unittest.IsolatedAsyncioTestCase):
         retry_policy = RetryPolicy.no_retries().copy(reraise=False)
         events: list[tuple[bool, bool, int]] = []
 
-        async def fn(_retry: Retry) -> None:
+        async def fn(_attempt: Attempt) -> None:
             raise RetryableError("fail")
 
         async def after_attempt(outcome: AttemptOutcome) -> None:
             await asyncio.sleep(0)
-            events.append((outcome.is_success, outcome.is_exhausted, outcome.retry.count))
+            events.append((outcome.is_success, outcome.is_exhausted, outcome.attempt.number))
 
         with self.assertRaises(RetryExhaustedError):
             await call_with_retries_async(fn, policy=retry_policy, after_attempt=after_attempt, log=None)
@@ -285,12 +285,12 @@ class TestAsyncCallWithRetries(unittest.IsolatedAsyncioTestCase):
         fn_calls: list[int] = []
         after_attempt_calls: list[int] = []
 
-        async def fn(retry: Retry) -> str:
-            fn_calls.append(retry.count)
+        async def fn(attempt: Attempt) -> str:
+            fn_calls.append(attempt.number)
             return "ok"
 
         async def after_attempt(outcome: AttemptOutcome) -> None:
-            after_attempt_calls.append(outcome.retry.count)
+            after_attempt_calls.append(outcome.attempt.number)
             raise asyncio.CancelledError()
 
         with self.assertRaises(asyncio.CancelledError):
@@ -304,17 +304,17 @@ class TestAsyncCallWithRetries(unittest.IsolatedAsyncioTestCase):
         retry_policy = RetryPolicy(max_attempts=2, min_delay_secs=0, initial_max_delay_secs=0, max_delay_secs=0)
         events: list[tuple[str, bool, int]] = []
 
-        async def fn(retry: Retry) -> str:
-            if retry.count == 1:
+        async def fn(attempt: Attempt) -> str:
+            if attempt.number == 1:
                 raise RetryableError("fail") from ValueError("boom")
             return "ok"
 
         def handler1(outcome: AttemptOutcome) -> None:
-            events.append(("sync", outcome.is_success, outcome.retry.count))
+            events.append(("sync", outcome.is_success, outcome.attempt.number))
 
         async def handler2(outcome: AttemptOutcome) -> None:
             await asyncio.sleep(0)
-            events.append(("async", outcome.is_success, outcome.retry.count))
+            events.append(("async", outcome.is_success, outcome.attempt.number))
 
         actual = await call_with_retries_async(
             fn,
@@ -339,7 +339,7 @@ class TestAsyncCallWithRetries(unittest.IsolatedAsyncioTestCase):
         retry_policy = RetryPolicy.no_retries()
         events: list[str] = []
 
-        async def fn(_retry: Retry) -> str:
+        async def fn(_attempt: Attempt) -> str:
             return "ok"
 
         async def handler1(_outcome: AttemptOutcome) -> None:
@@ -397,24 +397,24 @@ class TestAsyncCallWithRetries(unittest.IsolatedAsyncioTestCase):
         mock_log = MagicMock(spec=logging.Logger)
         calls: list[int] = []
 
-        async def fn(retry: Retry) -> None:
-            calls.append(retry.count)
+        async def fn(attempt: Attempt) -> None:
+            calls.append(attempt.number)
             raise RetryableError("fail") from ValueError("boom")
 
         def giveup(outcome: AttemptOutcome) -> object | None:
-            self.assertEqual(1, outcome.retry.count)
+            self.assertEqual(1, outcome.attempt.number)
             self.assertEqual(1234, outcome.elapsed_nanos)
             self.assertGreaterEqual(outcome.sleep_nanos, 0)
-            self.assertIs(retry_policy, outcome.retry.policy)
+            self.assertIs(retry_policy, outcome.attempt.policy)
             self.assertIsInstance(outcome.result, RetryableError)
             return "circuit breaker triggered"
 
         after_attempt_events: list[AttemptOutcome] = []
 
         def after_attempt(outcome: AttemptOutcome) -> None:
-            self.assertEqual(1, outcome.retry.count)
+            self.assertEqual(1, outcome.attempt.number)
             self.assertIsInstance(outcome.result, RetryableError)
-            self.assertIs(mock_log, outcome.retry.log)
+            self.assertIs(mock_log, outcome.attempt.log)
             self.assertEqual(1234, outcome.elapsed_nanos)
             self.assertGreaterEqual(outcome.sleep_nanos, 0)
             after_attempt_events.append(outcome)
@@ -440,7 +440,7 @@ class TestAsyncCallWithRetries(unittest.IsolatedAsyncioTestCase):
         self.assertEqual("circuit breaker triggered", after_attempt_events[0].giveup_reason)
 
     async def test_call_with_retries_async_before_attempt_can_delay_without_consuming_retry_count(self) -> None:
-        """Ensures before_attempt can delay an attempt without incrementing retry.count."""
+        """Ensures before_attempt can delay an attempt without incrementing attempt.number."""
         retry_policy = RetryPolicy(
             max_attempts=1,
             min_delay_secs=0,
@@ -452,15 +452,15 @@ class TestAsyncCallWithRetries(unittest.IsolatedAsyncioTestCase):
         sleeps: list[tuple[int, int]] = []
         fn_calls: list[int] = []
 
-        def before_attempt(retry: Retry) -> int:
-            before_attempt_calls.append(retry.count)
+        def before_attempt(attempt: Attempt) -> int:
+            before_attempt_calls.append(attempt.number)
             return 123
 
-        async def sleep_async(sleep_nanos: int, retry: Retry) -> None:
-            sleeps.append((sleep_nanos, retry.count))
+        async def sleep_async(sleep_nanos: int, attempt: Attempt) -> None:
+            sleeps.append((sleep_nanos, attempt.number))
 
-        async def fn(retry: Retry) -> str:
-            fn_calls.append(retry.count)
+        async def fn(attempt: Attempt) -> str:
+            fn_calls.append(attempt.number)
             return "ok"
 
         retry_policy = retry_policy.copy(timing=RetryTiming().copy(sleep_async=sleep_async))
@@ -484,16 +484,16 @@ class TestAsyncCallWithRetries(unittest.IsolatedAsyncioTestCase):
         sleeps: list[tuple[int, int]] = []
         fn_calls: list[int] = []
 
-        async def before_attempt(retry: Retry) -> int:
+        async def before_attempt(attempt: Attempt) -> int:
             await asyncio.sleep(0)
-            before_attempt_calls.append(retry.count)
+            before_attempt_calls.append(attempt.number)
             return 123
 
-        async def sleep_async(sleep_nanos: int, retry: Retry) -> None:
-            sleeps.append((sleep_nanos, retry.count))
+        async def sleep_async(sleep_nanos: int, attempt: Attempt) -> None:
+            sleeps.append((sleep_nanos, attempt.number))
 
-        async def fn(retry: Retry) -> str:
-            fn_calls.append(retry.count)
+        async def fn(attempt: Attempt) -> str:
+            fn_calls.append(attempt.number)
             return "ok"
 
         retry_policy = retry_policy.copy(timing=RetryTiming().copy(sleep_async=sleep_async))
@@ -511,7 +511,7 @@ class TestAsyncCallWithRetries(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([(123, 1)], sleeps)
 
     async def test_call_with_retries_async_async_before_attempt_runs_for_each_attempt(self) -> None:
-        """Ensures async before_attempt() runs before each fn(retry) invocation, including retries."""
+        """Ensures async before_attempt() runs before each fn(attempt) invocation, including retries."""
         retry_policy = RetryPolicy(
             max_attempts=2,
             min_delay_secs=0,
@@ -523,18 +523,18 @@ class TestAsyncCallWithRetries(unittest.IsolatedAsyncioTestCase):
         sleeps: list[int] = []
         fn_calls: list[int] = []
 
-        async def before_attempt(retry: Retry) -> int:
+        async def before_attempt(attempt: Attempt) -> int:
             await asyncio.sleep(0)
-            before_attempt_calls.append(retry.count)
-            return 0 if retry.count == 1 else 7
+            before_attempt_calls.append(attempt.number)
+            return 0 if attempt.number == 1 else 7
 
-        async def sleep_async(sleep_nanos: int, _retry: Retry) -> None:
+        async def sleep_async(sleep_nanos: int, _attempt: Attempt) -> None:
             if sleep_nanos != 0:
                 sleeps.append(sleep_nanos)
 
-        async def fn(retry: Retry) -> str:
-            fn_calls.append(retry.count)
-            if retry.count == 1:
+        async def fn(attempt: Attempt) -> str:
+            fn_calls.append(attempt.number)
+            if attempt.number == 1:
                 raise RetryableError("fail", retry_immediately_once=False)
             return "ok"
 
@@ -559,12 +559,12 @@ class TestAsyncCallWithRetries(unittest.IsolatedAsyncioTestCase):
         before_attempt_calls: list[int] = []
         fn_calls: list[int] = []
 
-        async def before_attempt(retry: Retry) -> int:
-            before_attempt_calls.append(retry.count)
+        async def before_attempt(attempt: Attempt) -> int:
+            before_attempt_calls.append(attempt.number)
             raise asyncio.CancelledError()
 
-        async def fn(retry: Retry) -> str:
-            fn_calls.append(retry.count)
+        async def fn(attempt: Attempt) -> str:
+            fn_calls.append(attempt.number)
             return "ok"
 
         with self.assertRaises(asyncio.CancelledError):
@@ -574,7 +574,7 @@ class TestAsyncCallWithRetries(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([], fn_calls)
 
     async def test_call_with_retries_async_before_attempt_is_invoked_for_each_attempt(self) -> None:
-        """Ensures before_attempt runs before each fn(retry) invocation, including retries."""
+        """Ensures before_attempt runs before each fn(attempt) invocation, including retries."""
         retry_policy = RetryPolicy(
             max_attempts=2,
             min_delay_secs=0,
@@ -585,19 +585,19 @@ class TestAsyncCallWithRetries(unittest.IsolatedAsyncioTestCase):
         before_attempt_calls: list[int] = []
         fn_calls: list[int] = []
 
-        def before_attempt(retry: Retry) -> int:
-            before_attempt_calls.append(retry.count)
-            return 0 if retry.count == 1 else 7
+        def before_attempt(attempt: Attempt) -> int:
+            before_attempt_calls.append(attempt.number)
+            return 0 if attempt.number == 1 else 7
 
         sleeps: list[int] = []
 
-        async def sleep_async(sleep_nanos: int, _retry: Retry) -> None:
+        async def sleep_async(sleep_nanos: int, _attempt: Attempt) -> None:
             if sleep_nanos != 0:
                 sleeps.append(sleep_nanos)
 
-        async def fn(retry: Retry) -> str:
-            fn_calls.append(retry.count)
-            if retry.count == 1:
+        async def fn(attempt: Attempt) -> str:
+            fn_calls.append(attempt.number)
+            if attempt.number == 1:
                 raise RetryableError("fail", retry_immediately_once=False)
             return "ok"
 
@@ -622,22 +622,22 @@ class TestAsyncCallWithRetries(unittest.IsolatedAsyncioTestCase):
         wrapper_calls: list[int] = []
         sleeps: list[int] = []
 
-        def before_attempt_wrapper(retry: Retry) -> int:
-            wrapper_calls.append(retry.count)
-            return before_attempt_noop(retry)
+        def before_attempt_wrapper(attempt: Attempt) -> int:
+            wrapper_calls.append(attempt.number)
+            return before_attempt_noop(attempt)
 
-        async def sleep_async(sleep_nanos: int, _retry: Retry) -> None:
+        async def sleep_async(sleep_nanos: int, _attempt: Attempt) -> None:
             sleeps.append(sleep_nanos)
 
         monotonic_ns = MagicMock(side_effect=[1_000, 1_234])
         retry_policy = retry_policy.copy(timing=RetryTiming(monotonic_ns=monotonic_ns).copy(sleep_async=sleep_async))
 
-        async def fn(retry: Retry) -> str:
-            self.assertEqual(1_000, retry.call_start_time_nanos)
-            self.assertEqual(1_000, retry.before_attempt_start_time_nanos)
-            self.assertEqual(1_234, retry.attempt_start_time_nanos)
-            self.assertEqual(234, retry.before_attempt_sleep_nanos())
-            self.assertEqual(234, retry.idle_nanos)
+        async def fn(attempt: Attempt) -> str:
+            self.assertEqual(1_000, attempt.call_start_time_nanos)
+            self.assertEqual(1_000, attempt.before_attempt_start_time_nanos)
+            self.assertEqual(1_234, attempt.attempt_start_time_nanos)
+            self.assertEqual(234, attempt.before_attempt_sleep_nanos())
+            self.assertEqual(234, attempt.idle_nanos)
             return "ok"
 
         self.assertEqual(
@@ -658,38 +658,38 @@ class TestAsyncCallWithRetries(unittest.IsolatedAsyncioTestCase):
         retry_policy = RetryPolicy.no_retries()
         sleeps: list[int] = []
 
-        def before_attempt(_retry: Retry) -> int:
+        def before_attempt(_attempt: Attempt) -> int:
             return -1
 
-        async def sleep_async(sleep_nanos: int, _retry: Retry) -> None:
+        async def sleep_async(sleep_nanos: int, _attempt: Attempt) -> None:
             sleeps.append(sleep_nanos)
 
         retry_policy = retry_policy.copy(timing=RetryTiming().copy(sleep_async=sleep_async))
         with self.assertRaises(AssertionError):
             await call_with_retries_async(
-                lambda _retry: asyncio.sleep(0, result="ok"),
+                lambda _attempt: asyncio.sleep(0, result="ok"),
                 policy=retry_policy,
                 before_attempt=before_attempt,
                 log=None,
             )
         self.assertEqual([], sleeps)
 
-    async def test_retry_async_before_attempt_time_nanos_matches_attempt_start_without_sleep(self) -> None:
-        """Ensures Retry captures before_attempt_time_nanos when before_attempt returns 0."""
+    async def test_attempt_async_before_attempt_time_nanos_matches_attempt_start_without_sleep(self) -> None:
+        """Ensures Attempt captures before_attempt_time_nanos when before_attempt returns 0."""
         retry_policy = RetryPolicy.no_retries()
 
-        def before_attempt(_retry: Retry) -> int:
+        def before_attempt(_attempt: Attempt) -> int:
             return 0
 
         monotonic_ns = MagicMock(side_effect=[1_000, 1_000])
         retry_policy = retry_policy.copy(timing=RetryTiming(monotonic_ns=monotonic_ns).copy(sleep_async=AsyncMock()))
 
-        async def fn(retry: Retry) -> int:
-            self.assertEqual(1_000, retry.call_start_time_nanos)
-            self.assertEqual(1_000, retry.before_attempt_start_time_nanos)
-            self.assertEqual(1_000, retry.attempt_start_time_nanos)
-            self.assertEqual(0, retry.before_attempt_sleep_nanos())
-            self.assertEqual(0, retry.idle_nanos)
+        async def fn(attempt: Attempt) -> int:
+            self.assertEqual(1_000, attempt.call_start_time_nanos)
+            self.assertEqual(1_000, attempt.before_attempt_start_time_nanos)
+            self.assertEqual(1_000, attempt.attempt_start_time_nanos)
+            self.assertEqual(0, attempt.before_attempt_sleep_nanos())
+            self.assertEqual(0, attempt.idle_nanos)
             return 123
 
         self.assertEqual(
@@ -703,22 +703,22 @@ class TestAsyncCallWithRetries(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(2, monotonic_ns.call_count)
 
-    async def test_retry_async_before_attempt_sleep_nanos_reflects_time_elapsed_until_fn(self) -> None:
+    async def test_attempt_async_before_attempt_sleep_nanos_reflects_time_elapsed_until_fn(self) -> None:
         """Ensures before_attempt_sleep_nanos is attempt_start_time - before_attempt_time."""
         retry_policy = RetryPolicy.no_retries()
 
-        def before_attempt(_retry: Retry) -> int:
+        def before_attempt(_attempt: Attempt) -> int:
             return 123
 
         monotonic_ns = MagicMock(side_effect=[1_000, 2_000])
         retry_policy = retry_policy.copy(timing=RetryTiming(monotonic_ns=monotonic_ns).copy(sleep_async=AsyncMock()))
 
-        async def fn(retry: Retry) -> int:
-            self.assertEqual(1_000, retry.call_start_time_nanos)
-            self.assertEqual(1_000, retry.before_attempt_start_time_nanos)
-            self.assertEqual(2_000, retry.attempt_start_time_nanos)
-            self.assertEqual(1_000, retry.before_attempt_sleep_nanos())
-            self.assertEqual(1_000, retry.idle_nanos)
+        async def fn(attempt: Attempt) -> int:
+            self.assertEqual(1_000, attempt.call_start_time_nanos)
+            self.assertEqual(1_000, attempt.before_attempt_start_time_nanos)
+            self.assertEqual(2_000, attempt.attempt_start_time_nanos)
+            self.assertEqual(1_000, attempt.before_attempt_sleep_nanos())
+            self.assertEqual(1_000, attempt.idle_nanos)
             return 456
 
         self.assertEqual(
@@ -731,8 +731,8 @@ class TestAsyncCallWithRetries(unittest.IsolatedAsyncioTestCase):
             ),
         )
 
-    async def test_retry_async_idle_nanos_includes_retry_sleep_nanos(self) -> None:
-        """Ensures Retry.idle_nanos includes retry-loop sleep_nanos on subsequent async attempts."""
+    async def test_attempt_async_idle_nanos_includes_retry_sleep_nanos(self) -> None:
+        """Ensures Attempt.idle_nanos includes retry-loop sleep_nanos on subsequent async attempts."""
         retry_policy = RetryPolicy(
             max_attempts=2,
             min_delay_secs=0,
@@ -741,16 +741,16 @@ class TestAsyncCallWithRetries(unittest.IsolatedAsyncioTestCase):
             timeout_secs=10,
         )
         sleeps: list[tuple[int, int]] = []
-        retry_idle_nanos: list[tuple[int, int]] = []
+        attempt_idle_nanos: list[tuple[int, int]] = []
 
-        async def sleep_async(sleep_nanos: int, retry: Retry) -> None:
-            sleeps.append((sleep_nanos, retry.count))
+        async def sleep_async(sleep_nanos: int, attempt: Attempt) -> None:
+            sleeps.append((sleep_nanos, attempt.number))
 
         retry_policy = retry_policy.copy(timing=RetryTiming(monotonic_ns=lambda: 0).copy(sleep_async=sleep_async))
 
-        async def fn(retry: Retry) -> str:
-            retry_idle_nanos.append((retry.count, retry.idle_nanos))
-            if retry.count == 1:
+        async def fn(attempt: Attempt) -> str:
+            attempt_idle_nanos.append((attempt.number, attempt.idle_nanos))
+            if attempt.number == 1:
                 raise RetryableError("fail") from ValueError("boom")
             return "ok"
 
@@ -764,7 +764,7 @@ class TestAsyncCallWithRetries(unittest.IsolatedAsyncioTestCase):
             ),
         )
         self.assertEqual([(11, 1)], sleeps)
-        self.assertEqual([(1, 0), (2, 11)], retry_idle_nanos)
+        self.assertEqual([(1, 0), (2, 11)], attempt_idle_nanos)
 
     async def test_call_with_retries_async_after_attempt_success(self) -> None:
         """Ensures after_attempt is invoked for both retries and final success with correct flags."""
@@ -777,9 +777,9 @@ class TestAsyncCallWithRetries(unittest.IsolatedAsyncioTestCase):
         )
         events: list[AttemptOutcome] = []
 
-        async def fn(retry: Retry) -> str:
+        async def fn(attempt: Attempt) -> str:
             # Fail twice, then succeed.
-            if retry.count <= 2:
+            if attempt.number <= 2:
                 raise RetryableError("fail", retry_immediately_once=True) from ValueError("boom")
             return "ok"
 
@@ -787,7 +787,7 @@ class TestAsyncCallWithRetries(unittest.IsolatedAsyncioTestCase):
             events.append(outcome)
             self.assertFalse(outcome.is_terminated)
             self.assertIsNone(outcome.giveup_reason)
-            self.assertIsNone(outcome.retry.log)
+            self.assertIsNone(outcome.attempt.log)
 
         final_result = await call_with_retries_async(
             fn,
@@ -801,19 +801,19 @@ class TestAsyncCallWithRetries(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(3, len(events))
 
         # All intermediate events must be failures (is_success=False, is_exhausted=False, error present).
-        for i, outcome in enumerate(events[:-1], start=1):
-            self.assertEqual(i, outcome.retry.count)
+        for attempt_number, outcome in enumerate(events[:-1], start=1):
+            self.assertEqual(attempt_number, outcome.attempt.number)
             self.assertFalse(outcome.is_success)
             self.assertFalse(outcome.is_exhausted)
             self.assertIsInstance(outcome.result, RetryableError)
             self.assertGreaterEqual(outcome.elapsed_nanos, 0)
             self.assertGreaterEqual(outcome.sleep_nanos, 0)
-            if i == 1:
+            if attempt_number == 1:
                 self.assertEqual(0, outcome.sleep_nanos)
 
         # The third attempt must succeed.
         outcome = events[-1]
-        self.assertEqual(3, outcome.retry.count)
+        self.assertEqual(3, outcome.attempt.number)
         self.assertTrue(outcome.is_success)
         self.assertFalse(outcome.is_exhausted)
         self.assertIsNone(outcome.giveup_reason)
@@ -826,18 +826,18 @@ class TestAsyncCallWithRetries(unittest.IsolatedAsyncioTestCase):
         retry_policy = RetryPolicy(max_attempts=2, max_delay_secs=0, timing=RetryTiming(monotonic_ns=lambda: 0))
         events: list[AttemptOutcome] = []
 
-        async def fn(_retry: Retry) -> None:
+        async def fn(_attempt: Attempt) -> None:
             raise RetryableError("fail", retry_immediately_once=True) from ValueError("boom")
 
         def after_attempt(outcome: AttemptOutcome) -> None:
             events.append(outcome)
             self.assertIsNone(outcome.giveup_reason)
-            self.assertIsNone(outcome.retry.log)
+            self.assertIsNone(outcome.attempt.log)
 
         with self.assertRaises(ValueError):
             await call_with_retries_async(fn, policy=retry_policy, after_attempt=after_attempt, log=None)
 
-        self.assertEqual([1, 2], [event.retry.count for event in events])
+        self.assertEqual([1, 2], [event.attempt.number for event in events])
         outcome = events[-1]
         self.assertFalse(outcome.is_success)
         self.assertTrue(outcome.is_exhausted)
@@ -860,13 +860,13 @@ class TestAsyncCallWithRetries(unittest.IsolatedAsyncioTestCase):
         events: list[AttemptOutcome] = []
         terminated: bool = False
 
-        def is_terminated(_retry: Retry) -> bool:
+        def is_terminated(_attempt: Attempt) -> bool:
             return terminated
 
         retry_policy = retry_policy.copy(timing=RetryTiming(is_terminated=is_terminated))
 
-        async def fn(retry: Retry) -> str:
-            calls.append(retry.count)
+        async def fn(attempt: Attempt) -> str:
+            calls.append(attempt.number)
             raise RetryableError("fail") from ValueError("boom")
 
         def after_attempt(outcome: AttemptOutcome) -> None:
@@ -891,7 +891,7 @@ class TestAsyncCallWithRetries(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(events[0].is_terminated)
         self.assertTrue(events[1].is_exhausted)
         self.assertTrue(events[1].is_terminated)
-        self.assertEqual(1, events[1].retry.count)
+        self.assertEqual(1, events[1].attempt.number)
 
     async def test_call_with_retries_async_on_exhaustion_reraises_cause(self) -> None:
         """Preserve the caller's active exception across suspension and propagate the final attempt's cause."""
@@ -899,10 +899,10 @@ class TestAsyncCallWithRetries(unittest.IsolatedAsyncioTestCase):
         timeout = TimeoutError("timed out")
         causes = [ConnectionError("disconnected"), timeout]
 
-        async def fn(retry: Retry) -> None:
+        async def fn(attempt: Attempt) -> None:
             await asyncio.sleep(0)
             self.assertIs(caller_error, sys.exc_info()[1])
-            raise RetryableError("fail") from causes[retry.count - 1]
+            raise RetryableError("fail") from causes[attempt.number - 1]
 
         try:
             raise caller_error
@@ -922,8 +922,8 @@ class TestAsyncCallWithRetries(unittest.IsolatedAsyncioTestCase):
         calls: list[int] = []
         outcomes: list[AttemptOutcome] = []
 
-        async def fn(retry: Retry) -> str:
-            calls.append(retry.count)
+        async def fn(attempt: Attempt) -> str:
+            calls.append(attempt.number)
             raise RetryableError("fail") from ValueError("boom")
 
         async def on_exhaustion(outcome: AttemptOutcome) -> str:
@@ -943,7 +943,7 @@ class TestAsyncCallWithRetries(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([1], calls)
         self.assertEqual(1, len(outcomes))
         self.assertTrue(outcomes[0].is_exhausted)
-        self.assertEqual(1, outcomes[0].retry.count)
+        self.assertEqual(1, outcomes[0].attempt.number)
         self.assertIsInstance(outcomes[0].result, RetryableError)
 
     async def test_call_with_retries_async_on_retryable_error_called_once_per_failure(self) -> None:
@@ -956,14 +956,14 @@ class TestAsyncCallWithRetries(unittest.IsolatedAsyncioTestCase):
             timeout_secs=10,
             reraise=False,
         )
-        seen_counts: list[int] = []
+        seen_attempt_numbers: list[int] = []
         seen_exhausted_flags: list[bool] = []
 
         def on_retryable_error(outcome: AttemptOutcome) -> None:
-            seen_counts.append(outcome.retry.count)
+            seen_attempt_numbers.append(outcome.attempt.number)
             seen_exhausted_flags.append(outcome.is_exhausted)
 
-        async def fn(_retry: Retry) -> str:
+        async def fn(_attempt: Attempt) -> str:
             raise RetryableError("fail") from ValueError("boom")
 
         with self.assertRaises(RetryExhaustedError):
@@ -974,7 +974,7 @@ class TestAsyncCallWithRetries(unittest.IsolatedAsyncioTestCase):
                 log=None,
             )
 
-        self.assertEqual([1, 2], seen_counts)
+        self.assertEqual([1, 2], seen_attempt_numbers)
         self.assertEqual([False, False], seen_exhausted_flags)
 
     async def test_call_with_retries_async_awaits_async_on_retryable_error(self) -> None:
@@ -987,13 +987,13 @@ class TestAsyncCallWithRetries(unittest.IsolatedAsyncioTestCase):
             timeout_secs=10,
             reraise=False,
         )
-        seen_counts: list[int] = []
+        seen_attempt_numbers: list[int] = []
 
         async def on_retryable_error(outcome: AttemptOutcome) -> None:
             await asyncio.sleep(0)
-            seen_counts.append(outcome.retry.count)
+            seen_attempt_numbers.append(outcome.attempt.number)
 
-        async def fn(_retry: Retry) -> str:
+        async def fn(_attempt: Attempt) -> str:
             raise RetryableError("fail") from ValueError("boom")
 
         with self.assertRaises(RetryExhaustedError):
@@ -1004,7 +1004,7 @@ class TestAsyncCallWithRetries(unittest.IsolatedAsyncioTestCase):
                 log=None,
             )
 
-        self.assertEqual([1, 2], seen_counts)
+        self.assertEqual([1, 2], seen_attempt_numbers)
 
     async def test_call_with_retries_async_does_not_swallow_cancelled_error(self) -> None:
         """Ensures asyncio.CancelledError propagates immediately and is not treated as a retryable failure.
@@ -1014,8 +1014,8 @@ class TestAsyncCallWithRetries(unittest.IsolatedAsyncioTestCase):
         """
         calls: list[int] = []
 
-        async def fn(retry: Retry) -> None:
-            calls.append(retry.count)
+        async def fn(attempt: Attempt) -> None:
+            calls.append(attempt.number)
             raise asyncio.CancelledError()
 
         after_attempt = MagicMock()
@@ -1056,8 +1056,8 @@ class TestAsyncCallWithRetries(unittest.IsolatedAsyncioTestCase):
         retry_policy = retry_policy.copy(logconfig=logconfig)
         template_log = MagicMock(spec=logging.Logger)
 
-        def before_attempt(retry: Retry) -> int:
-            before_attempt_calls.append(retry.count)
+        def before_attempt(attempt: Attempt) -> int:
+            before_attempt_calls.append(attempt.number)
             return 0
 
         def after_attempt(outcome: AttemptOutcome) -> None:
@@ -1070,10 +1070,10 @@ class TestAsyncCallWithRetries(unittest.IsolatedAsyncioTestCase):
             log=template_log,
         )
 
-        async def fn(retry: Retry) -> str:
-            calls.append(retry.count)
-            self.assertIs(retry_policy, retry.policy)
-            self.assertIs(logconfig, retry.policy.logconfig)
+        async def fn(attempt: Attempt) -> str:
+            calls.append(attempt.number)
+            self.assertIs(retry_policy, attempt.policy)
+            self.assertIs(logconfig, attempt.policy.logconfig)
             return "hello"
 
         with self.subTest("default_logger_from_template"):
@@ -1086,7 +1086,7 @@ class TestAsyncCallWithRetries(unittest.IsolatedAsyncioTestCase):
             self.assertEqual([1], before_attempt_calls)
             self.assertEqual(1, len(outcomes))
             self.assertTrue(outcomes[0].is_success)
-            self.assertIs(template_log, outcomes[0].retry.log)
+            self.assertIs(template_log, outcomes[0].attempt.log)
 
         with self.subTest("no_logger_override"):
             calls.clear()
@@ -1098,14 +1098,14 @@ class TestAsyncCallWithRetries(unittest.IsolatedAsyncioTestCase):
             self.assertEqual([1], before_attempt_calls)
             self.assertEqual(1, len(outcomes))
             self.assertTrue(outcomes[0].is_success)
-            self.assertIsNone(outcomes[0].retry.log)
+            self.assertIsNone(outcomes[0].attempt.log)
 
     async def test_make_from_asyncio_none_returns_default_timing(self) -> None:
         sleep_nanos = 456_000_000
         expected_secs = sleep_nanos / 1_000_000_000
         timing = RetryTiming.make_from_asyncio(None)
-        retry = Retry(
-            count=1,
+        attempt = Attempt(
+            number=1,
             call_start_time_nanos=0,
             before_attempt_start_time_nanos=0,
             attempt_start_time_nanos=0,
@@ -1115,15 +1115,15 @@ class TestAsyncCallWithRetries(unittest.IsolatedAsyncioTestCase):
             call_context=None,
         )
         with patch("asyncio.sleep", new=AsyncMock()) as mock_sleep:
-            await timing.sleep_async(sleep_nanos, retry)
+            await timing.sleep_async(sleep_nanos, attempt)
         mock_sleep.assert_awaited_once_with(expected_secs)
-        self.assertFalse(timing.is_terminated(retry))
+        self.assertFalse(timing.is_terminated(attempt))
 
     async def test_make_from_asyncio_zero_sleep_yields(self) -> None:
         termination_event = asyncio.Event()
         timing = RetryTiming.make_from_asyncio(termination_event)
-        retry = Retry(
-            count=1,
+        attempt = Attempt(
+            number=1,
             call_start_time_nanos=0,
             before_attempt_start_time_nanos=0,
             attempt_start_time_nanos=0,
@@ -1136,7 +1136,7 @@ class TestAsyncCallWithRetries(unittest.IsolatedAsyncioTestCase):
             patch("asyncio.sleep", new=AsyncMock()) as mock_sleep,
             patch("asyncio.wait_for", new=AsyncMock()) as mock_wait_for,
         ):
-            await timing.sleep_async(0, retry)
+            await timing.sleep_async(0, attempt)
         mock_sleep.assert_awaited_once_with(0)
         mock_wait_for.assert_not_awaited()
 
@@ -1144,8 +1144,8 @@ class TestAsyncCallWithRetries(unittest.IsolatedAsyncioTestCase):
         termination_event = MagicMock(spec=asyncio.Event)
         termination_event.is_set.return_value = True
         timing = RetryTiming.make_from_asyncio(termination_event)
-        retry = Retry(
-            count=1,
+        attempt = Attempt(
+            number=1,
             call_start_time_nanos=0,
             before_attempt_start_time_nanos=0,
             attempt_start_time_nanos=0,
@@ -1154,7 +1154,7 @@ class TestAsyncCallWithRetries(unittest.IsolatedAsyncioTestCase):
             log=None,
             call_context=None,
         )
-        self.assertTrue(timing.is_terminated(retry))
+        self.assertTrue(timing.is_terminated(attempt))
         termination_event.is_set.assert_called_once()
 
     async def test_make_from_asyncio_positive_sleep_waits_for_termination_event(self) -> None:
@@ -1166,8 +1166,8 @@ class TestAsyncCallWithRetries(unittest.IsolatedAsyncioTestCase):
         fut.set_result(None)
         termination_event.wait.return_value = fut
         timing = RetryTiming.make_from_asyncio(termination_event)
-        retry = Retry(
-            count=1,
+        attempt = Attempt(
+            number=1,
             call_start_time_nanos=0,
             before_attempt_start_time_nanos=0,
             attempt_start_time_nanos=0,
@@ -1185,7 +1185,7 @@ class TestAsyncCallWithRetries(unittest.IsolatedAsyncioTestCase):
             patch("asyncio.wait_for", new=AsyncMock(side_effect=fake_wait_for)) as mock_wait_for,
             patch("asyncio.sleep", new=AsyncMock()) as mock_sleep,
         ):
-            await timing.sleep_async(sleep_nanos, retry)
+            await timing.sleep_async(sleep_nanos, attempt)
 
         termination_event.wait.assert_called_once_with()
         mock_wait_for.assert_awaited_once()
@@ -1201,8 +1201,8 @@ class TestAsyncCallWithRetries(unittest.IsolatedAsyncioTestCase):
         fut: asyncio.Future[None] = asyncio.get_running_loop().create_future()
         termination_event.wait.return_value = fut
         timing = RetryTiming.make_from_asyncio(termination_event)
-        retry = Retry(
-            count=1,
+        attempt = Attempt(
+            number=1,
             call_start_time_nanos=0,
             before_attempt_start_time_nanos=0,
             attempt_start_time_nanos=0,
@@ -1217,7 +1217,7 @@ class TestAsyncCallWithRetries(unittest.IsolatedAsyncioTestCase):
             patch("asyncio.wait_for", new=mock_wait_for),
             patch("asyncio.sleep", new=AsyncMock()) as mock_sleep,
         ):
-            await timing.sleep_async(sleep_nanos, retry)
+            await timing.sleep_async(sleep_nanos, attempt)
 
         termination_event.wait.assert_called_once_with()
         mock_wait_for.assert_awaited_once()
@@ -1229,8 +1229,8 @@ class TestAsyncCallWithRetries(unittest.IsolatedAsyncioTestCase):
         """RetryTiming.make_from_asyncio(None) must remain pickleable."""
         timing = RetryTiming.make_from_asyncio(None)
         roundtripped = pickle.loads(pickle.dumps(timing))
-        retry = Retry(
-            count=1,
+        attempt = Attempt(
+            number=1,
             call_start_time_nanos=0,
             before_attempt_start_time_nanos=0,
             attempt_start_time_nanos=0,
@@ -1239,7 +1239,7 @@ class TestAsyncCallWithRetries(unittest.IsolatedAsyncioTestCase):
             log=None,
             call_context=None,
         )
-        self.assertFalse(roundtripped.is_terminated(retry))
+        self.assertFalse(roundtripped.is_terminated(attempt))
 
 
 #############################################################################
@@ -1250,15 +1250,15 @@ class TestAsyncRetryTemplateCall(unittest.IsolatedAsyncioTestCase):
         """Checks that the operation name survives a retry and overrides apply to just one call."""
         seen: list[object] = []
 
-        async def fn(retry: Retry) -> object:
-            if retry.count == 1:
+        async def fn(attempt: Attempt) -> object:
+            if attempt.number == 1:
                 raise RetryableError("transient")
-            return retry.call_context
+            return attempt.call_context
 
         template: AsyncRetryTemplate[object] = AsyncRetryTemplate(
             policy=RetryPolicy(max_attempts=2, max_delay_secs=0),
             call_context="replicate",
-            after_attempt=lambda outcome: seen.append(outcome.retry.call_context),
+            after_attempt=lambda outcome: seen.append(outcome.attempt.call_context),
         )
         self.assertEqual("snapshot", await template.call_with_retries(fn, call_context="snapshot"))
         self.assertEqual(["snapshot", "snapshot"], seen)
@@ -1276,9 +1276,9 @@ class TestAsyncRetryTemplateCall(unittest.IsolatedAsyncioTestCase):
         """Ensures AsyncRetryTemplate.__call__() retries using its stored parameters."""
         calls: list[int] = []
 
-        async def fn(retry: Retry) -> str:
-            calls.append(retry.count)
-            if retry.count == 1:
+        async def fn(attempt: Attempt) -> str:
+            calls.append(attempt.number)
+            if attempt.number == 1:
                 raise RetryableError("transient")
             return "ok"
 
@@ -1308,7 +1308,7 @@ class TestAsyncRetryTemplateCall(unittest.IsolatedAsyncioTestCase):
 
         retrying: AsyncRetryTemplate = AsyncRetryTemplate(policy=retry_policy, after_attempt=after_attempt, log=None)
 
-        async def _fn(retry: Retry) -> str:
+        async def _fn(attempt: Attempt) -> str:
             return "hello"
 
         actual1: str = await retrying.copy(fn=_fn)()
@@ -1323,7 +1323,7 @@ class TestAsyncRetryTemplateCall(unittest.IsolatedAsyncioTestCase):
         actual4: str = await retrying.call_with_retries(_fn, policy=None)
         self.assertEqual("hello", actual4)
 
-        actual5: str = await retrying.call_with_retries(lambda retry: _fn(retry), log=NO_LOGGER)
+        actual5: str = await retrying.call_with_retries(lambda attempt: _fn(attempt), log=NO_LOGGER)
         self.assertEqual("hello", actual5)
 
         self.assertIsNotNone(str(retrying))
@@ -1334,8 +1334,8 @@ class TestAsyncRetryTemplateCall(unittest.IsolatedAsyncioTestCase):
         calls: list[int] = []
         outcomes: list[AttemptOutcome] = []
 
-        async def fn(retry: Retry) -> str:
-            calls.append(retry.count)
+        async def fn(attempt: Attempt) -> str:
+            calls.append(attempt.number)
             raise RetryableError("fail") from ValueError("boom")
 
         async def on_exhaustion(outcome: AttemptOutcome) -> str:
@@ -1355,7 +1355,7 @@ class TestAsyncRetryTemplateCall(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([1, 1], calls)
         self.assertEqual(2, len(outcomes))
         self.assertTrue(all(outcome.is_exhausted for outcome in outcomes))
-        self.assertEqual([1, 1], [outcome.retry.count for outcome in outcomes])
+        self.assertEqual([1, 1], [outcome.attempt.number for outcome in outcomes])
 
     async def test_retry_template_awaits_async_on_retryable_error(self) -> None:
         """Ensures AsyncRetryTemplate awaits async on_retryable_error defaults and overrides."""
@@ -1367,19 +1367,19 @@ class TestAsyncRetryTemplateCall(unittest.IsolatedAsyncioTestCase):
             timeout_secs=10,
             reraise=False,
         )
-        template_counts: list[int] = []
-        override_counts: list[int] = []
+        template_attempt_numbers: list[int] = []
+        override_attempt_numbers: list[int] = []
 
-        async def fn(_retry: Retry) -> str:
+        async def fn(_attempt: Attempt) -> str:
             raise RetryableError("fail") from ValueError("boom")
 
         async def template_on_retryable_error(outcome: AttemptOutcome) -> None:
             await asyncio.sleep(0)
-            template_counts.append(outcome.retry.count)
+            template_attempt_numbers.append(outcome.attempt.number)
 
         async def override_on_retryable_error(outcome: AttemptOutcome) -> None:
             await asyncio.sleep(0)
-            override_counts.append(outcome.retry.count)
+            override_attempt_numbers.append(outcome.attempt.number)
 
         template: AsyncRetryTemplate[str] = AsyncRetryTemplate(
             fn=fn,
@@ -1393,8 +1393,8 @@ class TestAsyncRetryTemplateCall(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(RetryExhaustedError):
             await template.call_with_retries(fn, on_retryable_error=override_on_retryable_error)
 
-        self.assertEqual([1, 2], template_counts)
-        self.assertEqual([1, 2], override_counts)
+        self.assertEqual([1, 2], template_attempt_numbers)
+        self.assertEqual([1, 2], override_attempt_numbers)
 
 
 #############################################################################

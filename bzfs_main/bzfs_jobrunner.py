@@ -1067,7 +1067,7 @@ class Job:
         if process_datasets_in_parallel_and_fault_tolerant(
             log=log,
             datasets=sorted_subjobs,
-            process_dataset=lambda subjob, tid, retry: (
+            process_dataset=lambda subjob, tid, attempt: (
                 self.run_subjob(
                     subjobs[subjob], name=subjob, timeout_secs=timeout_secs, spawn_process_per_job=spawn_process_per_job
                 )

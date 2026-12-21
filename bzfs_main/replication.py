@@ -94,7 +94,7 @@ from bzfs_main.util.parallel_iterator import (
     run_in_parallel,
 )
 from bzfs_main.util.retry import (
-    Retry,
+    Attempt,
     RetryableError,
 )
 from bzfs_main.util.utils import (
@@ -136,7 +136,7 @@ INJECT_DST_PIPE_FAIL_KBYTES: Final[int] = 400  # for testing only
 _RIGHT_JUST: Final[int] = 7
 
 
-def replicate_dataset(job: Job, src_dataset: str, tid: str, retry: Retry, *, has_descendant_dataset: bool) -> bool:
+def replicate_dataset(job: Job, src_dataset: str, tid: str, attempt: Attempt, *, has_descendant_dataset: bool) -> bool:
     """Replicates src_dataset to dst_dataset (thread-safe); For replication of multiple datasets, including recursive
     replication, see bzfs.py:replicate_datasets(); Return False to skip descendants; True to recurse into them."""
     p, log = job.params, job.params.log

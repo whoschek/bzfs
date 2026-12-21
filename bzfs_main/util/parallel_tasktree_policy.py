@@ -17,7 +17,7 @@
 Purpose: Provide bzfs-specific behavior on top of the policy-free generic ``parallel_tasktree`` scheduling algorithm:
 retries, skip-on-error modes (fail/dataset/tree), and logging.
 
-Assumptions: Callers provide a thread-safe ``process_dataset(dataset, tid, Retry) -> bool`` callback. Dataset list is sorted
+Assumptions: Callers provide a thread-safe ``process_dataset(dataset, tid, Attempt) -> bool`` callback. Dataset list is sorted
 and contains no duplicate entries (enforced by tests).
 
 Design rationale: Keep scheduling generic and reusable while concentrating error handling and side-effects here. This module
@@ -43,7 +43,7 @@ from bzfs_main.util.parallel_tasktree import (
     ParallelTaskTree,
 )
 from bzfs_main.util.retry import (
-    Retry,
+    Attempt,
     RetryPolicy,
     RetryTemplate,
     RetryTerminationError,
@@ -61,7 +61,7 @@ def process_datasets_in_parallel_and_fault_tolerant(
     log: logging.Logger,
     datasets: list[str],  # (sorted) list of datasets to process
     process_dataset: Callable[
-        [str, str, Retry], bool  # lambda: dataset, tid, Retry; return False to skip subtree; must be thread-safe
+        [str, str, Attempt], bool  # lambda: dataset, tid, Attempt; return False to skip subtree; must be thread-safe
     ],
     priority: Callable[[str], Comparable] = lambda dataset: dataset,  # lexicographical order by default
     skip_tree_on_error: Callable[[str], bool],  # lambda: dataset # called on error; return True to skip subtree on error
@@ -105,7 +105,7 @@ def process_datasets_in_parallel_and_fault_tolerant(
         no_skip: bool = False
         try:
             no_skip = retry_template.call_with_retries(
-                fn=lambda retry: process_dataset(dataset, tid, retry),
+                fn=lambda attempt: process_dataset(dataset, tid, attempt),
                 log=log,
             )
         except (
