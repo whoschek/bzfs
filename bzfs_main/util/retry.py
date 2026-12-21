@@ -45,6 +45,7 @@ Advanced Configuration:
 -----------------------
 - Tune ``RetryPolicy`` parameters to control maximum number of attempts, sleep bounds, elapsed-time budget, logging, etc.
 - Use ``RetryPolicy.logconfig: RetryLogConfig`` to control logging settings.
+- Set ``RetryLogConfig.format_duration`` to customize how nanoseconds appear in log messages.
 - Set ``log=None`` to disable logging, or customize ``info_loglevel`` / ``warning_loglevel`` for structured logs.
 - Supply a ``giveup(AttemptOutcome)`` callback to stop retrying based on domain-specific logic (for example, decisions based
   on time budget/quota).
@@ -115,7 +116,7 @@ Example Usage:
     print(result)
 
     # Sample log output:
-    # INFO:Retrying connect [1/10] in 8.79ms ...
+    # INFO:Retrying connect [1/10] in 8.8ms ...
     # INFO:Retrying connect [2/10] in 90.1ms ...
     # INFO:Retrying connect [3/10] in 372ms ...
     # ok
@@ -163,10 +164,6 @@ from typing import (
 
 if TYPE_CHECKING:
     import asyncio
-
-from bzfs_main.util.utils import (
-    human_readable_duration,
-)
 
 if sys.version_info >= (3, 10):
     from typing import (
@@ -928,10 +925,19 @@ def _format_msg(outcome: AttemptOutcome) -> str:
 
 
 def _format_pair(first: object, second: object) -> str:
-    """Default implementation of ``format_pair`` callback for RetryLogConfig; creates simple log message part; thread-safe."""
+    """Default implementation of ``format_pair`` callback for RetryLogConfig; creates simple log message part; thread-safe"""
     if second == INFINITY_MAX_ATTEMPTS - 1:
         second = "∞"
     return f"[{first}/{second}]"
+
+
+def _format_duration(nanos: int) -> str:
+    """Default implementation of ``format_duration`` callback for RetryLogConfig; thread-safe.
+    Formats nonnegative nanoseconds, using at most one decimal place."""
+    for scale, unit in ((1_000_000_000, "s"), (1_000_000, "ms"), (1_000, "μs")):
+        if nanos >= scale:
+            return f"{nanos / scale:.1f}".removesuffix(".0") + unit
+    return f"{nanos}ns"
 
 
 @dataclass(frozen=True, **_KW_ONLY)
@@ -943,7 +949,7 @@ class RetryLogConfig:
     dots: str = " ..."  # suffix appended to retry log messages
     format_msg: Callable[[AttemptOutcome], str] = _format_msg  # lambda: outcome
     format_pair: Callable[[object, object], str] = _format_pair  # lambda: first, second
-    format_duration: Callable[[int], str] = human_readable_duration  # lambda: nanos
+    format_duration: Callable[[int], str] = _format_duration  # lambda: nanos (also consider utils.human_readable_duration)
     info_loglevel: int = logging.INFO  # loglevel used when not giving up
     warning_loglevel: int = logging.WARNING  # loglevel used when giving up
     enable_logging: bool = True  # set to False to disable logging

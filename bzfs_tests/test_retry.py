@@ -940,6 +940,19 @@ class TestCallWithRetries(unittest.TestCase):
         outcome = AttemptOutcome(attempt, False, False, False, None, 0, 0, RetryableError(display_msg="connect"))
         self.assertEqual("Retrying connect ", logconfig.format_msg(outcome))
 
+    def test_default_format_duration(self) -> None:
+        """Check unit boundaries and rounding for retry logs, including long timeouts expressed in seconds."""
+        format_duration = RetryLogConfig().format_duration
+        self.assertEqual("0ns", format_duration(0))
+        self.assertEqual("999ns", format_duration(999))
+        self.assertEqual("1μs", format_duration(1_000))
+        self.assertEqual("12.3μs", format_duration(12_346))
+        self.assertEqual("1ms", format_duration(1_000_000))
+        self.assertEqual("8.8ms", format_duration(8_790_000))
+        self.assertEqual("1s", format_duration(1_000_000_000))
+        self.assertEqual("1.5s", format_duration(1_490_000_000))
+        self.assertEqual("60s", format_duration(60_000_000_000))
+
     def test_call_with_retries_format_msg_receives_outcome(self) -> None:
         """Uses one retry to check that format_msg can distinguish retrying from exhaustion."""
         logconfig = RetryLogConfig(format_msg=lambda outcome: "Budget " if outcome.is_exhausted else "Retry ")
