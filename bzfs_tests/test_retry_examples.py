@@ -92,7 +92,7 @@ def decorrelated_jitter_backoff_strategy(context: BackoffContext) -> tuple[int, 
     """Decorrelated-jitter picks random sleep in [base, prev*3] with cap; next state is sleep."""
     retry: Retry = context.retry
     policy: RetryPolicy = retry.policy
-    prev_sleep_nanos: int = policy.min_delay_nanos if retry.count <= 0 else context.curr_max_delay_nanos
+    prev_sleep_nanos: int = policy.min_delay_nanos if retry.count == 1 else context.curr_max_delay_nanos
     upper_bound: int = max(prev_sleep_nanos * 3, policy.min_delay_nanos)
     sample: int = context.rng.randint(policy.min_delay_nanos, upper_bound)
     sleep_nanos: int = min(policy.max_delay_nanos, sample)
@@ -236,7 +236,7 @@ def linear_backoff_strategy(
     max_delay_nanos = max(0, max_delay_nanos)
 
     def _strategy(context: BackoffContext) -> tuple[int, int]:
-        sleep_nanos = start_sleep_nanos + increment_sleep_nanos * context.retry.count
+        sleep_nanos = start_sleep_nanos + increment_sleep_nanos * (context.retry.count - 1)
         sleep_nanos = min(sleep_nanos, max_delay_nanos)
         return sleep_nanos, context.curr_max_delay_nanos
 
@@ -250,7 +250,7 @@ def chained_backoff_strategy(strategies: Iterable[BackoffStrategy]) -> BackoffSt
         raise ValueError("chained_backoff_strategy requires at least one strategy")
 
     def _strategy(context: BackoffContext) -> tuple[int, int]:
-        strategy = strategies[min(context.retry.count, len(strategies) - 1)]
+        strategy = strategies[min(context.retry.count - 1, len(strategies) - 1)]
         return strategy(context)
 
     return _strategy
@@ -335,7 +335,7 @@ class TestGiveupExamples(unittest.TestCase):
     def test_category_giveup(self) -> None:
 
         def unreliable_operation(retry: Retry) -> str:
-            if retry.count < 3:
+            if retry.count <= 3:
                 raise RetryableError(
                     display_msg="temporary failure connecting to foo.example.com",
                     category=RetryableErrorCategory.TRANSIENT,
@@ -423,7 +423,7 @@ class RetryIntegrationExamples(unittest.TestCase):
 
         def unreliable_operation(retry: Retry) -> str:
             # return run_some_ssh_cmd(retry)  # may raise TimeoutError, CalledProcessError, OSError, etc.
-            if retry.count < 100:
+            if retry.count <= 100:
                 raise OSError("temporary failure connecting to foo.example.com")
             return "ok"
 
@@ -485,11 +485,11 @@ class RetryIntegrationExamples(unittest.TestCase):
         def unreliable_operation(retry: Retry) -> str:
             try:
                 # return run_some_ssh_cmd(retry)  # may raise TimeoutError, CalledProcessError, etc.
-                if retry.count == 0:
+                if retry.count == 1:
                     exc = OSError("HTTP 429 Too Many Requests")
                     setattr(exc, "retry_after_secs", 2.0)  # noqa: B010
                     raise exc
-                if retry.count < 100:
+                if retry.count <= 100:
                     raise OSError("temporary failure connecting to foo.example.com")
                 return "ok"
             except (TimeoutError, subprocess.CalledProcessError, OSError) as exc:
@@ -576,7 +576,7 @@ class RetryIntegrationExamples(unittest.TestCase):
         )
         retries_per_call = prometheus_client.Histogram(
             "web_client_retries_per_call",
-            "Retries per call_with_retries() invocation (retry.count on final attempt).",
+            "Retries per call_with_retries() invocation (retry.count - 1 on the final attempt).",
             ["service", "method", "route", "outcome"],
             buckets=(0, 1, 2, 3, 4, 5, 8, 13),
             registry=registry,
@@ -664,7 +664,7 @@ class RetryIntegrationExamples(unittest.TestCase):
                 call_duration_seconds.labels(**labels, outcome=call_outcome_label).observe(
                     outcome.elapsed_nanos / 1_000_000_000
                 )
-                retries_per_call.labels(**labels, outcome=call_outcome_label).observe(outcome.retry.count)
+                retries_per_call.labels(**labels, outcome=call_outcome_label).observe(outcome.retry.count - 1)
 
             now_nanos: int = time.monotonic_ns()
             if now_nanos - last_export_time_nanos >= export_interval_nanos:
@@ -680,7 +680,7 @@ class RetryIntegrationExamples(unittest.TestCase):
             try:
                 # Example only:
                 # status_code, body = http_get("https://widgets.example.com/v1/widgets/123", timeout=..., headers=...)
-                if retry.count < 2:
+                if retry.count <= 2:
                     raise socket.timeout("upstream timed out")
                 return "ok"
             except (http.client.HTTPException, OSError) as exc:
@@ -688,7 +688,7 @@ class RetryIntegrationExamples(unittest.TestCase):
                 raise RetryableError(display_msg=type(exc).__name__) from exc
 
         retry_policy = RetryPolicy(
-            max_retries=5,
+            max_attempts=6,
             min_delay_secs=0.05,
             initial_max_delay_secs=0.05,
             max_delay_secs=1,
@@ -739,9 +739,9 @@ class TestMiscBackoffStrategies(unittest.TestCase):
         self.assertEqual(1, mock_sleep.call_count)
 
     def test_retry_after_or_fallback_strategy_delegates_when_retry_after_is_none(self) -> None:
-        policy = RetryPolicy(max_retries=0, min_delay_secs=0, initial_max_delay_secs=0, max_delay_secs=10)
+        policy = RetryPolicy(max_attempts=1, min_delay_secs=0, initial_max_delay_secs=0, max_delay_secs=10)
         retry = Retry(
-            count=0,
+            count=1,
             call_start_time_nanos=0,
             before_attempt_start_time_nanos=0,
             attempt_start_time_nanos=0,
@@ -768,9 +768,9 @@ class TestMiscBackoffStrategies(unittest.TestCase):
         self.assertIs(err, delegate_context.retryable_error)
 
     def test_retry_after_or_fallback_strategy_does_not_delegate_when_retry_after_is_present(self) -> None:
-        policy = RetryPolicy(max_retries=0, min_delay_secs=10, initial_max_delay_secs=0, max_delay_secs=10)
+        policy = RetryPolicy(max_attempts=1, min_delay_secs=10, initial_max_delay_secs=0, max_delay_secs=10)
         retry = Retry(
-            count=0,
+            count=1,
             call_start_time_nanos=0,
             before_attempt_start_time_nanos=0,
             attempt_start_time_nanos=0,
@@ -794,14 +794,14 @@ class TestMiscBackoffStrategies(unittest.TestCase):
 
     def test_retry_after_backoff_strategy_uses_max_of_delegate_and_retry_after_and_honors_max_elapsed(self) -> None:
         policy = RetryPolicy(
-            max_retries=0,
+            max_attempts=1,
             min_delay_secs=0,
             initial_max_delay_secs=0,
             max_delay_secs=10,
             timeout_secs=1,
         )
         retry = Retry(
-            count=0,
+            count=1,
             call_start_time_nanos=0,
             before_attempt_start_time_nanos=0,
             attempt_start_time_nanos=0,
@@ -838,9 +838,9 @@ class TestMiscBackoffStrategies(unittest.TestCase):
                 self.assertIs(err, delegate_context.retryable_error)
 
     def test_jitter_backoff_strategy_adds_jitter_and_preserves_curr_max_delay_nanos(self) -> None:
-        policy = RetryPolicy(max_retries=0, min_delay_secs=0, initial_max_delay_secs=0, max_delay_secs=10)
+        policy = RetryPolicy(max_attempts=1, min_delay_secs=0, initial_max_delay_secs=0, max_delay_secs=10)
         retry = Retry(
-            count=0,
+            count=1,
             call_start_time_nanos=0,
             before_attempt_start_time_nanos=0,
             attempt_start_time_nanos=0,
@@ -868,14 +868,14 @@ class TestMiscBackoffStrategies(unittest.TestCase):
 
     def test_honor_max_elapsed_backoff_strategy_clamps_sleep_to_remaining_time_budget(self) -> None:
         policy = RetryPolicy(
-            max_retries=0,
+            max_attempts=1,
             min_delay_secs=0,
             initial_max_delay_secs=0,
             max_delay_secs=10,
             timeout_secs=1,
         )
         retry = Retry(
-            count=0,
+            count=1,
             call_start_time_nanos=0,
             before_attempt_start_time_nanos=0,
             attempt_start_time_nanos=0,
@@ -945,9 +945,9 @@ class TestMiscBackoffStrategies(unittest.TestCase):
         self.assertEqual(4, mock_sleep.call_count)
 
     def test_backoff_from_classifier_selects_category_strategy(self) -> None:
-        policy = RetryPolicy(max_retries=0, min_delay_secs=0, initial_max_delay_secs=0, max_delay_secs=10)
+        policy = RetryPolicy(max_attempts=1, min_delay_secs=0, initial_max_delay_secs=0, max_delay_secs=10)
         retry = Retry(
-            count=0,
+            count=1,
             call_start_time_nanos=0,
             before_attempt_start_time_nanos=0,
             attempt_start_time_nanos=0,
@@ -977,9 +977,9 @@ class TestMiscBackoffStrategies(unittest.TestCase):
         fallback.assert_not_called()
 
     def test_backoff_from_classifier_uses_fallback_when_category_is_missing(self) -> None:
-        policy = RetryPolicy(max_retries=0, min_delay_secs=0, initial_max_delay_secs=0, max_delay_secs=10)
+        policy = RetryPolicy(max_attempts=1, min_delay_secs=0, initial_max_delay_secs=0, max_delay_secs=10)
         retry = Retry(
-            count=0,
+            count=1,
             call_start_time_nanos=0,
             before_attempt_start_time_nanos=0,
             attempt_start_time_nanos=0,
@@ -1009,9 +1009,9 @@ class TestMiscBackoffStrategies(unittest.TestCase):
         fallback.assert_called_once_with(context)
 
     def test_backoff_from_classifier_treats_none_strategies_as_empty_map(self) -> None:
-        policy = RetryPolicy(max_retries=0, min_delay_secs=0, initial_max_delay_secs=0, max_delay_secs=10)
+        policy = RetryPolicy(max_attempts=1, min_delay_secs=0, initial_max_delay_secs=0, max_delay_secs=10)
         retry = Retry(
-            count=0,
+            count=1,
             call_start_time_nanos=0,
             before_attempt_start_time_nanos=0,
             attempt_start_time_nanos=0,
@@ -1037,9 +1037,9 @@ class TestMiscBackoffStrategies(unittest.TestCase):
         fallback.assert_called_once_with(context)
 
     def test_backoff_from_classifier_default_classifier_prefers_underlying_cause_type(self) -> None:
-        policy = RetryPolicy(max_retries=0, min_delay_secs=0, initial_max_delay_secs=0, max_delay_secs=10)
+        policy = RetryPolicy(max_attempts=1, min_delay_secs=0, initial_max_delay_secs=0, max_delay_secs=10)
         retry = Retry(
-            count=0,
+            count=1,
             call_start_time_nanos=0,
             before_attempt_start_time_nanos=0,
             attempt_start_time_nanos=0,
@@ -1063,9 +1063,9 @@ class TestMiscBackoffStrategies(unittest.TestCase):
         fallback.assert_not_called()
 
     def test_backoff_from_classifier_default_classifier_uses_retryable_error_type_without_cause(self) -> None:
-        policy = RetryPolicy(max_retries=0, min_delay_secs=0, initial_max_delay_secs=0, max_delay_secs=10)
+        policy = RetryPolicy(max_attempts=1, min_delay_secs=0, initial_max_delay_secs=0, max_delay_secs=10)
         retry = Retry(
-            count=0,
+            count=1,
             call_start_time_nanos=0,
             before_attempt_start_time_nanos=0,
             attempt_start_time_nanos=0,
@@ -1096,7 +1096,7 @@ class TestMiscBackoffStrategies(unittest.TestCase):
         """Runs a few retries and collects AttemptOutcome.sleep_nanos for each retry."""
         mock_sleep = MagicMock()
         retry_policy = RetryPolicy(
-            max_retries=failures,
+            max_attempts=failures + 1,
             min_delay_secs=0,
             initial_max_delay_secs=0,
             max_delay_secs=0,
@@ -1106,7 +1106,7 @@ class TestMiscBackoffStrategies(unittest.TestCase):
         sleep_nanos: list[int] = []
 
         def fn(retry: Retry) -> str:
-            if retry.count < failures:
+            if retry.count <= failures:
                 if with_cause:
                     raise RetryableError("fail") from ValueError("boom")
                 raise RetryableError("fail")
@@ -1131,7 +1131,7 @@ class TestMiscBackoffStrategies(unittest.TestCase):
             return decorrelated_jitter_backoff_strategy(context)
 
         retry_policy = RetryPolicy(
-            max_retries=3,
+            max_attempts=4,
             min_delay_secs=4e-9,  # 4ns base
             initial_max_delay_secs=8e-9,  # intentionally != base; impl should still start at base
             max_delay_secs=16e-9,  # 16ns cap
@@ -1144,7 +1144,7 @@ class TestMiscBackoffStrategies(unittest.TestCase):
 
         def fn(retry: Retry) -> str:
             calls.append(retry.count)
-            if retry.count < 2:
+            if retry.count <= 2:
                 raise RetryableError("fail") from ValueError("boom")
             return "ok"
 
@@ -1166,7 +1166,7 @@ class TestMiscBackoffStrategies(unittest.TestCase):
         )
 
         self.assertEqual("ok", actual)
-        self.assertEqual([0, 1, 2], calls)
+        self.assertEqual([1, 2, 3], calls)
         rng_factory.assert_called_once_with()
         self.assertEqual([call(4, 12), call(4, 15)], rng.randint.call_args_list)
         self.assertEqual([retry_policy.initial_max_delay_nanos, 5], seen_state)
@@ -1290,7 +1290,7 @@ class TestWrap(unittest.IsolatedAsyncioTestCase):
         call_count: int = 0
 
         def _fn(retry: Retry) -> str:
-            if retry.count == 0:
+            if retry.count == 1:
                 raise RetryableError("busy")
             return "ok"
 
@@ -1305,7 +1305,7 @@ class TestWrap(unittest.IsolatedAsyncioTestCase):
             call_count += 1
             raise ConnectionError()  # might raise this unexpected exception if things to wrong
 
-        policy = RetryPolicy(max_retries=1, max_delay_secs=0)
+        policy = RetryPolicy(max_attempts=2, max_delay_secs=0)
         giveup = any_giveup(
             [  # isolate failures of multiple independent callbacks in handler chain
                 giveup_if_backoff_exceeds_deadline,
@@ -1330,7 +1330,7 @@ class TestWrap(unittest.IsolatedAsyncioTestCase):
         call_count: int = 0
 
         async def _fn(retry: Retry) -> str:
-            if retry.count == 0:
+            if retry.count == 1:
                 raise RetryableError("busy")
             return "ok"
 
@@ -1345,7 +1345,7 @@ class TestWrap(unittest.IsolatedAsyncioTestCase):
             call_count += 1
             raise ConnectionError
 
-        policy = RetryPolicy(max_retries=1, max_delay_secs=0)
+        policy = RetryPolicy(max_attempts=2, max_delay_secs=0)
         giveup = any_giveup_async(
             [  # isolate failures of multiple independent callbacks in handler chain
                 giveup_if_backoff_exceeds_deadline,
@@ -1389,14 +1389,14 @@ class TestWrap(unittest.IsolatedAsyncioTestCase):
     def test_ignore_exceptions_with_giveup_callback(self) -> None:
 
         def fn(retry: Retry) -> str:
-            if retry.count == 0:
+            if retry.count == 1:
                 raise RetryableError("busy")
             return "ok"
 
         def giveup_if_budget_exceeded(outcome: AttemptOutcome) -> object:
             raise TimeoutError
 
-        policy = RetryPolicy(max_retries=1, max_delay_secs=0)
+        policy = RetryPolicy(max_attempts=2, max_delay_secs=0)
         giveup = Wrap(giveup_if_budget_exceeded).ignore_exceptions(fallback=None)
         self.assertEqual("ok", call_with_retries(fn, policy, giveup=giveup))
         giveup = Wrap(giveup_if_budget_exceeded).ignore_exceptions(
@@ -1405,7 +1405,7 @@ class TestWrap(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(RetryExhaustedError) as cm:
             call_with_retries(fn, policy, giveup=giveup)
         self.assertEqual("budget unavailable", cm.exception.outcome.giveup_reason)
-        self.assertEqual(0, cm.exception.outcome.retry.count)
+        self.assertEqual(1, cm.exception.outcome.retry.count)
 
     async def test_ignore_exceptions_when_logging_fails(self) -> None:
         """Ensure both wrappers return the fallback even if logging the callback failure raises a different exception."""
@@ -1514,7 +1514,7 @@ def call_with_exception_handlers(
                 },
             )
 
-        stdout: str = call_with_retries(fn=fn, policy=RetryPolicy(max_retries=3))
+        stdout: str = call_with_retries(fn=fn, policy=RetryPolicy(max_attempts=4))
 
     Example: return a fallback value (no retry loop required):
 

@@ -43,7 +43,7 @@ Usage:
 
 Advanced Configuration:
 -----------------------
-- Tune ``RetryPolicy`` parameters to control maximum retries, sleep bounds, elapsed-time budget, logging, etc.
+- Tune ``RetryPolicy`` parameters to control maximum number of attempts, sleep bounds, elapsed-time budget, logging, etc.
 - Use ``RetryPolicy.logconfig: RetryLogConfig`` to control logging settings.
 - Set ``log=None`` to disable logging, or customize ``info_loglevel`` / ``warning_loglevel`` for structured logs.
 - Supply a ``giveup(AttemptOutcome)`` callback to stop retrying based on domain-specific logic (for example, decisions based
@@ -96,7 +96,7 @@ Example Usage:
 
     def unreliable_operation(retry: Retry) -> str:
         try:
-            if retry.count < 3:
+            if retry.count <= 3:
                 raise ValueError("temporary failure connecting to foo.example.com")
             return "ok"
         except ValueError as exc:
@@ -104,7 +104,7 @@ Example Usage:
             raise RetryableError(display_msg="connect") from exc
 
     retry_policy = RetryPolicy(
-        max_retries=10,
+        max_attempts=11,
         min_delay_secs=0,
         initial_max_delay_secs=0.125,
         max_delay_secs=10,
@@ -176,7 +176,7 @@ else:
     ParamSpec = TypeVar
 
 # constants:
-INFINITY_MAX_RETRIES: Final[int] = 2**90 - 1  # a number that's essentially infinity for all practical retry purposes
+INFINITY_MAX_ATTEMPTS: Final[int] = 2**90  # a number that's essentially infinity for all practical retry purposes
 
 # keyword-only flag in dataclass definitions keeps constructor calls readable and independent of parameter order
 _KW_ONLY: Final[Mapping[str, bool]] = {"kw_only": True} if sys.version_info >= (3, 10) else {}
@@ -238,11 +238,11 @@ def after_attempt_log_failure(outcome: AttemptOutcome) -> None:
     if not outcome.is_exhausted:
         if log.isEnabledFor(logconfig.info_loglevel):  # Retrying X in Y ms ...
             m1: str = logconfig.format_msg(outcome)
-            m2: str = logconfig.format_pair(retry.count + 1, policy.max_retries)
+            m2: str = logconfig.format_pair(retry.count, policy.max_attempts - 1)
             m3: str = logconfig.format_duration(outcome.sleep_nanos)
             log.log(logconfig.info_loglevel, "%s", f"{m1}{m2} in {m3}{logconfig.dots}", extra=logconfig.extra)
     else:
-        if policy.max_retries > 0 and log.isEnabledFor(logconfig.warning_loglevel) and not outcome.is_terminated:
+        if policy.max_attempts > 1 and log.isEnabledFor(logconfig.warning_loglevel) and not outcome.is_terminated:
             reason: str = "" if outcome.giveup_reason is None else f"{outcome.giveup_reason}; "
             format_duration: Callable[[int], str] = logconfig.format_duration  # lambda: nanos
             log.log(
@@ -250,7 +250,7 @@ def after_attempt_log_failure(outcome: AttemptOutcome) -> None:
                 "%s",
                 f"{logconfig.format_msg(outcome)}"
                 f"exhausted; giving up because {reason}the last "
-                f"{logconfig.format_pair(retry.count, policy.max_retries)} retries across "
+                f"{logconfig.format_pair(retry.count - 1, policy.max_attempts - 1)} retries across "
                 f"{logconfig.format_pair(format_duration(outcome.elapsed_nanos), format_duration(policy.timeout_nanos))}"
                 " failed",
                 exc_info=retryable_error if logconfig.exc_info else None,
@@ -324,7 +324,7 @@ def call_with_retries(
     implementation raises as described above; custom ``on_exhaustion`` impls may return a fallback value instead of an error.
     """
     rng: random.Random | None = None
-    retry_count: int = 0
+    attempt_count: int = 1
     idle_nanos: int = 0
     curr_max_delay_nanos: int = policy.initial_max_delay_nanos
     ctx = call_context
@@ -333,9 +333,9 @@ def call_with_retries(
     monotonic_ns: Callable[[], int] = timing.monotonic_ns
     call_start_nanos: Final[int] = monotonic_ns()
     while True:
-        before_attempt_nanos: int = monotonic_ns() if retry_count != 0 else call_start_nanos
+        before_attempt_nanos: int = call_start_nanos if attempt_count == 1 else monotonic_ns()
         retry: Retry = Retry(
-            retry_count, call_start_nanos, before_attempt_nanos, before_attempt_nanos, idle_nanos, policy, log, ctx
+            attempt_count, call_start_nanos, before_attempt_nanos, before_attempt_nanos, idle_nanos, policy, log, ctx
         )
         try:
             if before_attempt is not before_attempt_noop:
@@ -346,7 +346,7 @@ def call_with_retries(
                 attempt_start_nanos: int = monotonic_ns()
                 idle_nanos += attempt_start_nanos - before_attempt_nanos
                 retry = Retry(
-                    retry_count, call_start_nanos, before_attempt_nanos, attempt_start_nanos, idle_nanos, policy, log, ctx
+                    attempt_count, call_start_nanos, before_attempt_nanos, attempt_start_nanos, idle_nanos, policy, log, ctx
                 )
             timing.on_before_attempt(retry)
             result: _T = fn(retry)  # Call the target function and supply retry attempt number and other metadata
@@ -357,10 +357,10 @@ def call_with_retries(
             sleep_nanos: int = 0
             outcome = AttemptOutcome(retry, False, False, False, None, elapsed_nanos, sleep_nanos, retryable_error)
             on_retryable_error(outcome)  # e.g. count failures (RetryableError) caught by retry loop
-            if retry_count < policy.max_retries and elapsed_nanos < policy.timeout_nanos:
+            if attempt_count < policy.max_attempts and elapsed_nanos < policy.timeout_nanos:
                 if policy.max_delay_nanos == 0 and backoff is full_jitter_backoff_strategy:
                     pass  # perf: e.g. spin-before-block
-                elif retry_count == 0 and retryable_error.retry_immediately_once:
+                elif attempt_count == 1 and retryable_error.retry_immediately_once:
                     pass  # retry once immediately without backoff
                 else:  # jitter: default backoff strategy picks random sleep_nanos in [min_delay_nanos, curr_max_delay_nanos]
                     rng = timing.rng() if rng is None else rng
@@ -377,7 +377,7 @@ def call_with_retries(
                     idle_nanos += sleep_nanos
                     if not is_terminated(retry):
                         del outcome  # help gc
-                        retry_count += 1
+                        attempt_count += 1
                         continue  # continue retry loop with next attempt
                 else:
                     sleep_nanos = 0
@@ -412,7 +412,7 @@ async def call_with_retries_async(
     ``backoff`` and ``RetryTiming.is_terminated`` are not async as they are intentionally fast **synchronous** decisions;
     they must not block."""
     rng: random.Random | None = None
-    retry_count: int = 0
+    attempt_count: int = 1
     idle_nanos: int = 0
     curr_max_delay_nanos: int = policy.initial_max_delay_nanos
     ctx = call_context
@@ -421,9 +421,9 @@ async def call_with_retries_async(
     monotonic_ns: Callable[[], int] = timing.monotonic_ns
     call_start_nanos: Final[int] = monotonic_ns()
     while True:
-        before_attempt_nanos: int = monotonic_ns() if retry_count != 0 else call_start_nanos
+        before_attempt_nanos: int = call_start_nanos if attempt_count == 1 else monotonic_ns()
         retry: Retry = Retry(
-            retry_count, call_start_nanos, before_attempt_nanos, before_attempt_nanos, idle_nanos, policy, log, ctx
+            attempt_count, call_start_nanos, before_attempt_nanos, before_attempt_nanos, idle_nanos, policy, log, ctx
         )
         try:
             if before_attempt is not before_attempt_noop:
@@ -434,7 +434,7 @@ async def call_with_retries_async(
                 attempt_start_nanos: int = monotonic_ns()
                 idle_nanos += attempt_start_nanos - before_attempt_nanos
                 retry = Retry(
-                    retry_count, call_start_nanos, before_attempt_nanos, attempt_start_nanos, idle_nanos, policy, log, ctx
+                    attempt_count, call_start_nanos, before_attempt_nanos, attempt_start_nanos, idle_nanos, policy, log, ctx
                 )
             timing.on_before_attempt(retry)
             result: _T = await fn(retry)  # Call the target function and supply retry attempt number and other metadata
@@ -445,10 +445,10 @@ async def call_with_retries_async(
             sleep_nanos: int = 0
             outcome = AttemptOutcome(retry, False, False, False, None, elapsed_nanos, sleep_nanos, retryable_error)
             await _await_result(on_retryable_error(outcome))  # e.g. count RetryableError failures
-            if retry_count < policy.max_retries and elapsed_nanos < policy.timeout_nanos:
+            if attempt_count < policy.max_attempts and elapsed_nanos < policy.timeout_nanos:
                 if policy.max_delay_nanos == 0 and backoff is full_jitter_backoff_strategy:
                     pass  # perf: e.g. spin-before-block
-                elif retry_count == 0 and retryable_error.retry_immediately_once:
+                elif attempt_count == 1 and retryable_error.retry_immediately_once:
                     pass  # retry once immediately without backoff
                 else:  # jitter: default backoff strategy picks random sleep_nanos in [min_delay_nanos, curr_max_delay_nanos]
                     rng = timing.rng() if rng is None else rng
@@ -465,7 +465,7 @@ async def call_with_retries_async(
                     idle_nanos += sleep_nanos
                     if not is_terminated(retry):
                         del outcome  # help gc
-                        retry_count += 1
+                        attempt_count += 1
                         continue  # continue retry loop with next attempt
                 else:
                     sleep_nanos = 0
@@ -635,7 +635,7 @@ class Retry(NamedTuple):
     """Attempt metadata provided to callback functions; includes the current retry attempt number; immutable."""
 
     count: int  # type: ignore[assignment]
-    """Attempt number; count=0 is the first attempt, count=1 is the second attempt aka first retry."""
+    """Attempt number; count=1 is the first attempt, count=2 is the second attempt aka first retry."""
 
     call_start_time_nanos: int
     """Value of time.monotonic_ns() at start of call_with_retries() invocation."""
@@ -929,7 +929,7 @@ def _format_msg(outcome: AttemptOutcome) -> str:
 
 def _format_pair(first: object, second: object) -> str:
     """Default implementation of ``format_pair`` callback for RetryLogConfig; creates simple log message part; thread-safe."""
-    if second == INFINITY_MAX_RETRIES:
+    if second == INFINITY_MAX_ATTEMPTS - 1:
         second = "∞"
     return f"[{first}/{second}]"
 
@@ -961,7 +961,7 @@ class RetryLogConfig:
 @dataclass(frozen=True, **_KW_ONLY)
 @final
 class RetryPolicy:
-    """Configuration of maximum retries, sleep bounds, elapsed-time budget, logging, etc for call_with_retries(); immutable.
+    """Configuration of total attempts, sleep bounds, elapsed-time budget, logging, etc for call_with_retries(); immutable.
 
     By default uses full jitter which works as follows: The maximum duration to sleep between attempts initially starts with
     ``initial_max_delay_secs`` and doubles on each retry, up to the final maximum of ``max_delay_secs``.
@@ -970,8 +970,8 @@ class RetryPolicy:
     In a nutshell: ``0 <= min_delay_secs <= initial_max_delay_secs <= max_delay_secs``. Typically, min_delay_secs=0.
     """
 
-    max_retries: int = INFINITY_MAX_RETRIES
-    """The maximum number of times ``fn`` will be invoked additionally after the first attempt invocation; must be >= 0."""
+    max_attempts: int = INFINITY_MAX_ATTEMPTS
+    """The maximum number of times ``fn`` will be invoked; must be >= 1. Set to 1 to disable retries."""
 
     min_delay_secs: float = 0
     """The minimum duration to sleep between any two attempts."""
@@ -1011,7 +1011,7 @@ class RetryPolicy:
     def from_namespace(cls, args: argparse.Namespace) -> RetryPolicy:
         """Factory that reads the policy from argparse.ArgumentParser via args."""
         return cls(
-            max_retries=getattr(args, "max_retries", INFINITY_MAX_RETRIES),
+            max_attempts=getattr(args, "retry_max_attempts", INFINITY_MAX_ATTEMPTS),
             min_delay_secs=getattr(args, "retry_min_delay_secs", 0),
             initial_max_delay_secs=getattr(args, "retry_initial_max_delay_secs", 0.125),
             max_delay_secs=getattr(args, "retry_max_delay_secs", 10),
@@ -1027,7 +1027,7 @@ class RetryPolicy:
     def no_retries(cls) -> RetryPolicy:
         """Returns a policy that never retries."""
         return cls(
-            max_retries=0,
+            max_attempts=1,
             min_delay_secs=0,
             initial_max_delay_secs=0,
             max_delay_secs=0,
@@ -1035,7 +1035,7 @@ class RetryPolicy:
         )
 
     def __post_init__(self) -> None:  # validate and compute derived values
-        self._validate_min("max_retries", self.max_retries, 0)
+        self._validate_min("max_attempts", self.max_attempts, 1)
         self._validate_min("exponential_base", self.exponential_base, 1)
         self._validate_min("min_delay_secs", self.min_delay_secs, 0)
         self._validate_min("initial_max_delay_secs", self.initial_max_delay_secs, 0)

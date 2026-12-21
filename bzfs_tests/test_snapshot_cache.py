@@ -2484,13 +2484,13 @@ class TestSnapshotCache(AbstractTestCase):
 
                 del log, skip_tree_on_error
                 any_failed = False
-                for idx, dataset in enumerate(datasets):
+                for dataset in datasets:
                     try:
                         process_dataset(
                             dataset,
                             "tid",
                             Retry(
-                                count=idx,
+                                count=1,
                                 call_start_time_nanos=0,
                                 before_attempt_start_time_nanos=0,
                                 attempt_start_time_nanos=0,

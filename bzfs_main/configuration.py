@@ -300,7 +300,9 @@ class Params:
         self.skip_parent: Final[bool] = args.skip_parent
         self.skip_missing_snapshots: Final[str] = args.skip_missing_snapshots
         self.skip_on_error: Final[str] = args.skip_on_error
-        self.retry_policy: Final[RetryPolicy] = RetryPolicy.from_namespace(args).copy(reraise=True)
+        self.retry_policy: Final[RetryPolicy] = RetryPolicy.from_namespace(args).copy(
+            max_attempts=args.max_retries + 1, reraise=True
+        )
         self.skip_replication: Final[bool] = args.skip_replication
         self.force_delete_dst_tmp_bookmarks: Final[bool] = args.force_delete_dst_tmp_bookmarks
         self.delete_dst_snapshots: Final[bool] = args.delete_dst_snapshots is not None or self.force_delete_dst_tmp_bookmarks

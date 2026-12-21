@@ -1813,7 +1813,7 @@ class TestReplication(AbstractTestCase):
                     src_dataset,
                     tid="1/1",
                     retry=Retry(
-                        count=0,
+                        count=1,
                         call_start_time_nanos=0,
                         before_attempt_start_time_nanos=0,
                         attempt_start_time_nanos=0,

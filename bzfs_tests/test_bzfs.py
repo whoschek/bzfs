@@ -86,6 +86,7 @@ from bzfs_main.util.connection import (
 )
 from bzfs_main.util.retry import (
     Retry,
+    RetryableError,
     RetryPolicy,
     RetryTerminationError,
 )
@@ -993,6 +994,22 @@ class TestParseDatasetLocator(AbstractTestCase):
 
 #############################################################################
 class TestArgumentParser(AbstractTestCase):
+    def test_retries_exclude_initial_attempt(self) -> None:
+        """A failing command gets one initial attempt plus the CLI retry budget, even for an immediate retry."""
+
+        def fail(*args: object, **kwargs: object) -> None:
+            raise RetryableError(retry_immediately_once=True) from ConnectionError()
+
+        for flags, attempts in (([], 3), (["--retries=0"], 1), (["--retries=1"], 2), (["--retries=7"], 8)):
+            with self.subTest(flags=flags):
+                args = self.argparser_parse_args(["src", "dst", "--retry-max-sleep-secs=0", *flags])
+                job = bzfs.Job()
+                job.params = self.make_params(args)
+                self.assertEqual(attempts, job.params.retry_policy.max_attempts)
+                with patch.object(job, "run_ssh_command", side_effect=fail) as run, self.assertRaises(ConnectionError):
+                    job.run_ssh_command_with_retries(job.params.src, cmd=["zfs", "list"])
+                self.assertEqual(attempts, run.call_count)
+
     def test_retry_policy_timing_options(self) -> None:
         """Check that the CLI passes its own defaults and explicit timing options through to the retry policy."""
         parser = bzfs.argument_parser()
@@ -1004,7 +1021,7 @@ class TestArgumentParser(AbstractTestCase):
         ]
         for flags, expected in (([], (0, 0.125, 300, 3600)), (options, (0.25, 1, 2, 3))):
             with self.subTest(flags=flags):
-                policy = RetryPolicy.from_namespace(parser.parse_args(["src", "dst", *flags]))
+                policy = self.make_params(parser.parse_args(["src", "dst", *flags])).retry_policy
                 self.assertEqual(
                     expected,
                     (policy.min_delay_secs, policy.initial_max_delay_secs, policy.max_delay_secs, policy.timeout_secs),
@@ -1554,7 +1571,7 @@ class TestJobMethods(AbstractTestCase):
                 src_dataset,
                 tid="1/1",
                 retry=Retry(
-                    count=0,
+                    count=1,
                     call_start_time_nanos=0,
                     before_attempt_start_time_nanos=0,
                     attempt_start_time_nanos=0,

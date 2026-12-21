@@ -45,39 +45,39 @@ def suite() -> unittest.TestSuite:
 
 #############################################################################
 class TestCallWithRetriesBenchmark(unittest.TestCase):
-    def test_benchmark_r1k_n0_s0(self) -> None:
-        self.benchmark(runs=1000, max_retries=0, success_on=0)
-
     def test_benchmark_r1k_n1_s1(self) -> None:
-        self.benchmark(runs=1000, max_retries=1, success_on=1)
+        self.benchmark(runs=1000, max_attempts=1, success_on=1)
 
     def test_benchmark_r1k_n2_s2(self) -> None:
-        self.benchmark(runs=1000, max_retries=2, success_on=2)
+        self.benchmark(runs=1000, max_attempts=2, success_on=2)
 
-    def test_benchmark_r1k_n0_sinf(self) -> None:
-        self.benchmark(runs=1000, max_retries=0)
+    def test_benchmark_r1k_n3_s3(self) -> None:
+        self.benchmark(runs=1000, max_attempts=3, success_on=3)
 
     def test_benchmark_r1k_n1_sinf(self) -> None:
-        self.benchmark(runs=1000, max_retries=1)
+        self.benchmark(runs=1000, max_attempts=1)
 
     def test_benchmark_r1k_n2_sinf(self) -> None:
-        self.benchmark(runs=1000, max_retries=2)
+        self.benchmark(runs=1000, max_attempts=2)
 
-    def test_benchmark_r1k_n5_sinf(self) -> None:
-        self.benchmark(runs=1000, max_retries=5)
+    def test_benchmark_r1k_n3_sinf(self) -> None:
+        self.benchmark(runs=1000, max_attempts=3)
+
+    def test_benchmark_r1k_n6_sinf(self) -> None:
+        self.benchmark(runs=1000, max_attempts=6)
 
     @unittest.skip("benchmark; enable for performance comparison")
-    def test_xbenchmark_r100k_n1_sinf(self) -> None:
-        self.benchmark(runs=100_000, max_retries=1)
+    def test_xbenchmark_r100k_n2_sinf(self) -> None:
+        self.benchmark(runs=100_000, max_attempts=2)
 
     def benchmark(
         self,
         runs: int,
-        max_retries: int,
+        max_attempts: int,
         success_on: int = 1_000_000_000,
     ) -> None:
         retry_policy = RetryPolicy(
-            max_retries=max_retries,
+            max_attempts=max_attempts,
             min_delay_secs=0,
             initial_max_delay_secs=0,
             max_delay_secs=0,
@@ -95,7 +95,7 @@ class TestCallWithRetriesBenchmark(unittest.TestCase):
             raise RetryableError("fail")
 
         try:  # warmup
-            call_with_retries(fn, policy=retry_policy.copy(max_retries=100), log=None)
+            call_with_retries(fn, policy=retry_policy.copy(max_attempts=101), log=None)
         except RetryExhaustedError:
             pass
 
@@ -117,12 +117,13 @@ class TestCallWithRetriesBenchmark(unittest.TestCase):
                 pass
 
         elapsed_secs = time.perf_counter() - start
+        self.assertEqual(runs * min(success_on, max_attempts), iters)
         iters_per_sec = float("inf") if elapsed_secs <= 0 else iters / elapsed_secs
         runs_per_sec = float("inf") if elapsed_secs <= 0 else runs / elapsed_secs
         log.info(
             f"call_with_retries benchmark: "
             f"runs={runs}, "
-            f"max_retries={max_retries}, "
+            f"max_attempts={max_attempts}, "
             f"success_on={success_on}, "
             f"runs/sec={runs_per_sec:.0f}, "
             f"iters/sec={iters_per_sec:.0f}, "
@@ -140,35 +141,35 @@ class TestTenacityBenchmark(unittest.TestCase):
     Design: Mirror `TestCallWithRetriesBenchmark` scenarios for comparability.
     """
 
-    def test_benchmark_r1k_n0_s0(self) -> None:
-        self.benchmark(runs=1000, max_retries=0, success_on=0)
-
     def test_benchmark_r1k_n1_s1(self) -> None:
-        self.benchmark(runs=1000, max_retries=1, success_on=1)
+        self.benchmark(runs=1000, max_attempts=1, success_on=1)
 
     def test_benchmark_r1k_n2_s2(self) -> None:
-        self.benchmark(runs=1000, max_retries=2, success_on=2)
+        self.benchmark(runs=1000, max_attempts=2, success_on=2)
 
-    def test_benchmark_r1k_n0_sinf(self) -> None:
-        self.benchmark(runs=1000, max_retries=0)
+    def test_benchmark_r1k_n3_s3(self) -> None:
+        self.benchmark(runs=1000, max_attempts=3, success_on=3)
 
     def test_benchmark_r1k_n1_sinf(self) -> None:
-        self.benchmark(runs=1000, max_retries=1)
+        self.benchmark(runs=1000, max_attempts=1)
 
     def test_benchmark_r1k_n2_sinf(self) -> None:
-        self.benchmark(runs=1000, max_retries=2)
+        self.benchmark(runs=1000, max_attempts=2)
 
-    def test_benchmark_r1k_n5_sinf(self) -> None:
-        self.benchmark(runs=1000, max_retries=5)
+    def test_benchmark_r1k_n3_sinf(self) -> None:
+        self.benchmark(runs=1000, max_attempts=3)
+
+    def test_benchmark_r1k_n6_sinf(self) -> None:
+        self.benchmark(runs=1000, max_attempts=6)
 
     @unittest.skip("benchmark; enable for performance comparison")
-    def test_xbenchmark_r100k_n1_sinf(self) -> None:
-        self.benchmark(runs=100_000, max_retries=1)
+    def test_xbenchmark_r100k_n2_sinf(self) -> None:
+        self.benchmark(runs=100_000, max_attempts=2)
 
     def benchmark(
         self,
         runs: int,
-        max_retries: int,
+        max_attempts: int,
         success_on: int = 1_000_000_000,
     ) -> None:
         import tenacity  # type: ignore[import-not-found]
@@ -184,8 +185,7 @@ class TestTenacityBenchmark(unittest.TestCase):
         def fn() -> None:
             nonlocal iters
             iters += 1
-            count = retrying.statistics["attempt_number"] - 1
-            if count >= success_on:
+            if retrying.statistics["attempt_number"] >= success_on:
                 return
             raise RetryableError("fail")
 
@@ -196,7 +196,7 @@ class TestTenacityBenchmark(unittest.TestCase):
 
         retrying = tenacity.Retrying(
             retry=tenacity.retry_if_exception_type(RetryableError),
-            stop=tenacity.stop_after_attempt(max_retries + 1),
+            stop=tenacity.stop_after_attempt(max_attempts),
             wait=tenacity.wait_none(),
             reraise=False,
         )
@@ -219,12 +219,13 @@ class TestTenacityBenchmark(unittest.TestCase):
                 pass
 
         elapsed_secs = time.perf_counter() - start
+        self.assertEqual(runs * min(success_on, max_attempts), iters)
         iters_per_sec = float("inf") if elapsed_secs <= 0 else iters / elapsed_secs
         runs_per_sec = float("inf") if elapsed_secs <= 0 else runs / elapsed_secs
         log.info(
             f"tenacity benchmark: "
             f"runs={runs}, "
-            f"max_retries={max_retries}, "
+            f"max_attempts={max_attempts}, "
             f"success_on={success_on}, "
             f"runs/sec={runs_per_sec:.0f}, "
             f"iters/sec={iters_per_sec:.0f}, "

@@ -35,7 +35,7 @@ connection_pool = ConnectionPool(remote, connpool_name="example")
 try:
     job = create_simple_minijob()
     retry_policy = RetryPolicy(
-        max_retries=10,
+        max_attempts=11,
         min_delay_secs=0,
         initial_max_delay_secs=0.125,
         max_delay_secs=10,
