@@ -1011,16 +1011,16 @@ class RetryPolicy:
     def from_namespace(cls, args: argparse.Namespace) -> RetryPolicy:
         """Factory that reads the policy from argparse.ArgumentParser via args."""
         return cls(
-            max_attempts=getattr(args, "retry_max_attempts", INFINITY_MAX_ATTEMPTS),
-            min_delay_secs=getattr(args, "retry_min_delay_secs", 0),
-            initial_max_delay_secs=getattr(args, "retry_initial_max_delay_secs", 0.125),
-            max_delay_secs=getattr(args, "retry_max_delay_secs", 10),
-            timeout_secs=getattr(args, "retry_timeout_secs", 47),
-            exponential_base=getattr(args, "retry_exponential_base", 2),
-            reraise=getattr(args, "retry_reraise", True),
-            logconfig=getattr(args, "retry_logconfig", RetryLogConfig()),
-            timing=getattr(args, "retry_timing", RetryTiming()),
-            context=getattr(args, "retry_context", None),
+            max_attempts=getattr(args, "retry_max_attempts", cls.max_attempts),
+            min_delay_secs=getattr(args, "retry_min_delay_secs", cls.min_delay_secs),
+            initial_max_delay_secs=getattr(args, "retry_initial_max_delay_secs", cls.initial_max_delay_secs),
+            max_delay_secs=getattr(args, "retry_max_delay_secs", cls.max_delay_secs),
+            timeout_secs=getattr(args, "retry_timeout_secs", cls.timeout_secs),
+            exponential_base=getattr(args, "retry_exponential_base", cls.exponential_base),
+            reraise=getattr(args, "retry_reraise", cls.reraise),
+            logconfig=getattr(args, "retry_logconfig", cls.logconfig),
+            timing=getattr(args, "retry_timing", cls.timing),
+            context=getattr(args, "retry_context", cls.context),
         )
 
     @classmethod
