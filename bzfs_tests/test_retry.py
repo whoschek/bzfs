@@ -1733,15 +1733,14 @@ class TestCallWithRetries(unittest.TestCase):
             events.append(outcome)
 
         mock_sleep = MagicMock()
-        retry_policy = retry_policy.copy(timing=RetryTiming(sleep=mock_sleep))
+        retry_policy = retry_policy.copy(timing=RetryTiming(sleep=mock_sleep, rng=lambda: rng))
         config = RetryConfig()
-        with patch("bzfs_main.util.retry._thread_local_rng", return_value=rng):
-            actual = call_with_retries(
-                fn,
-                policy=retry_policy.copy(config=config),
-                after_attempt=after_attempt,
-                log=None,
-            )
+        actual = call_with_retries(
+            fn,
+            policy=retry_policy.copy(config=config),
+            after_attempt=after_attempt,
+            log=None,
+        )
 
         self.assertEqual("ok", actual)
         self.assertEqual([0, 1], calls)

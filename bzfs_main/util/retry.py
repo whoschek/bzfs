@@ -410,7 +410,7 @@ def call_with_retries(
                 elif retry_count == 0 and retryable_error.retry_immediately_once:
                     pass  # retry once immediately without backoff
                 else:  # jitter: default backoff strategy picks random sleep_nanos in [min_sleep_nanos, curr_max_sleep_nanos]
-                    rng = _thread_local_rng() if rng is None else rng
+                    rng = timing.rng() if rng is None else rng
                     sleep_nanos, curr_max_sleep_nanos = backoff(  # compute delay before next retry attempt, after failure
                         BackoffContext(retry, curr_max_sleep_nanos, rng, elapsed_nanos, retryable_error)
                     )
@@ -502,7 +502,7 @@ async def call_with_retries_async(
                 elif retry_count == 0 and retryable_error.retry_immediately_once:
                     pass  # retry once immediately without backoff
                 else:  # jitter: default backoff strategy picks random sleep_nanos in [min_sleep_nanos, curr_max_sleep_nanos]
-                    rng = _thread_local_rng() if rng is None else rng
+                    rng = timing.rng() if rng is None else rng
                     sleep_nanos, curr_max_sleep_nanos = backoff(  # compute delay before next retry attempt, after failure
                         BackoffContext(retry, curr_max_sleep_nanos, rng, elapsed_nanos, retryable_error)
                     )
@@ -848,6 +848,29 @@ responses, etc can be found in test_retry_examples.py."""
 
 
 #############################################################################
+@final
+class _ThreadLocalRNG(threading.local):
+    """Caches a per-thread random number generator."""
+
+    def __init__(self) -> None:
+        self.rng: random.Random | None = None
+
+
+_THREAD_LOCAL_RNG: Final[_ThreadLocalRNG] = _ThreadLocalRNG()
+
+
+def _thread_local_rng() -> random.Random:
+    """Returns a per-thread RNG for backoff jitter; for perf avoids locking and initializing a new random.Random() at high
+    frequency."""
+    threadlocal: _ThreadLocalRNG = _THREAD_LOCAL_RNG
+    rng: random.Random | None = threadlocal.rng
+    if rng is None:
+        rng = random.Random()  # noqa: S311 jitter isn't security sensitive, and random.SystemRandom.randint() is slow
+        threadlocal.rng = rng
+    return rng
+
+
+#############################################################################
 def _default_timing_is_terminated(retry: Retry) -> bool:
     return False
 
@@ -875,7 +898,8 @@ class RetryTerminationError(InterruptedError):
 @dataclass(frozen=True, **_KW_ONLY)
 @final
 class RetryTiming:
-    """Customizable callbacks for reading the current monotonic time, sleeping and optional async termination; immutable."""
+    """Customizable callbacks for reading the current monotonic time, sleeping, optional async termination, and random number
+    generation; immutable."""
 
     monotonic_ns: Callable[[], int] = time.monotonic_ns
     """Returns the system's current monotonic time in nanoseconds."""
@@ -897,6 +921,9 @@ class RetryTiming:
 
     To disable this behavior: RetryTiming.make_from(...).copy(on_before_attempt=lambda retry: None).
     """
+
+    rng: Callable[[], random.Random] = _thread_local_rng
+    """Returns a per-thread RNG for backoff jitter."""
 
     def copy(self, **override_kwargs: Any) -> RetryTiming:
         """Creates a new object copying an existing one with the specified fields overridden for customization; thread-
@@ -1392,26 +1419,3 @@ def call_with_exception_handlers(
                 if not continue_scanning_if_no_predicate_matches:
                     raise
         raise
-
-
-#############################################################################
-@final
-class _ThreadLocalRNG(threading.local):
-    """Caches a per-thread random number generator."""
-
-    def __init__(self) -> None:
-        self.rng: random.Random | None = None
-
-
-_THREAD_LOCAL_RNG: Final[_ThreadLocalRNG] = _ThreadLocalRNG()
-
-
-def _thread_local_rng() -> random.Random:
-    """Returns a per-thread RNG for backoff jitter; for perf avoids locking and initializing a new random.Random() at high
-    frequency."""
-    threadlocal: _ThreadLocalRNG = _THREAD_LOCAL_RNG
-    rng: random.Random | None = threadlocal.rng
-    if rng is None:
-        rng = random.Random()  # noqa: S311 jitter isn't security sensitive, and random.SystemRandom.randint() is slow
-        threadlocal.rng = rng
-    return rng

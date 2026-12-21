@@ -41,13 +41,12 @@ from typing import (
     Final,
     Generic,
     TypeVar,
-    cast,
     final,
     overload,
 )
 from unittest.mock import (
     MagicMock,
-    patch,
+    call,
 )
 
 from bzfs_main.util.retry import (
@@ -852,9 +851,10 @@ class TestMiscBackoffStrategies(unittest.TestCase):
         )
         err = RetryableError("fail")
 
-        for max_jitter_nanos, expected_jitter_nanos in [(10, 7), (-5, 0)]:
+        for max_jitter_nanos, expected_upper_bound, expected_jitter_nanos in [(10, 10, 7), (-5, 0, 0)]:
             with self.subTest(max_jitter_nanos=max_jitter_nanos):
-                rng = cast(random.Random, SequenceRandom([expected_jitter_nanos]))
+                rng = MagicMock(spec=random.Random)
+                rng.randint.return_value = expected_jitter_nanos
                 delegate = MagicMock(return_value=(100, 222))
                 backoff_strategy: BackoffStrategy = jitter_backoff_strategy(
                     delegate=delegate, max_jitter_nanos=max_jitter_nanos
@@ -864,6 +864,7 @@ class TestMiscBackoffStrategies(unittest.TestCase):
                 self.assertEqual(100 + expected_jitter_nanos, sleep_nanos)
                 self.assertEqual(222, next_curr_max)
                 delegate.assert_called_once_with(context)
+                rng.randint.assert_called_once_with(0, expected_upper_bound)
 
     def test_honor_max_elapsed_backoff_strategy_clamps_sleep_to_remaining_time_budget(self) -> None:
         policy = RetryPolicy(
@@ -1096,16 +1097,17 @@ class TestMiscBackoffStrategies(unittest.TestCase):
         *,
         backoff_strategy: BackoffStrategy,
         failures: int,
-        rng: object | None = None,
         with_cause: bool = True,
     ) -> tuple[list[int], MagicMock]:
         """Runs a few retries and collects AttemptOutcome.sleep_nanos for each retry."""
+        mock_sleep = MagicMock()
         retry_policy = RetryPolicy(
             max_retries=failures,
             min_sleep_secs=0,
             initial_max_sleep_secs=0,
             max_sleep_secs=0,
             max_elapsed_secs=10,
+            timing=RetryTiming(sleep=mock_sleep),
         )
         sleep_nanos: list[int] = []
 
@@ -1120,18 +1122,14 @@ class TestMiscBackoffStrategies(unittest.TestCase):
             if not outcome.is_success and not outcome.is_exhausted:
                 sleep_nanos.append(outcome.sleep_nanos)
 
-        rng_patch = patch("bzfs_main.util.retry._thread_local_rng", return_value=rng) if rng is not None else None
-        mock_sleep = MagicMock()
-        retry_policy = retry_policy.copy(timing=RetryTiming().copy(sleep=mock_sleep))
-        if rng_patch is None:
-            call_with_retries(fn, policy=retry_policy, backoff=backoff_strategy, after_attempt=after_attempt, log=None)
-        else:
-            with rng_patch:
-                call_with_retries(fn, policy=retry_policy, backoff=backoff_strategy, after_attempt=after_attempt, log=None)
+        call_with_retries(fn, policy=retry_policy, backoff=backoff_strategy, after_attempt=after_attempt, log=None)
         return sleep_nanos, mock_sleep
 
     def test_call_with_retries_using_decorrelated_jitter_as_custom_backoff_strategy(self) -> None:
         """Ensures decorrelated-jitter can be used as a custom backoff_strategy."""
+        rng = MagicMock(spec=random.Random)
+        rng.randint.side_effect = [5, 6]
+        rng_factory = MagicMock(return_value=rng)
         seen_state: list[int] = []
 
         def recording_strategy(context: BackoffContext) -> tuple[int, int]:
@@ -1145,6 +1143,7 @@ class TestMiscBackoffStrategies(unittest.TestCase):
             max_sleep_secs=16e-9,  # 16ns cap
             max_elapsed_secs=1,
             exponential_base=2,
+            timing=RetryTiming(rng=rng_factory),
         )
         calls: list[int] = []
         retry_sleep_nanos: list[int] = []
@@ -1164,18 +1163,18 @@ class TestMiscBackoffStrategies(unittest.TestCase):
                 self.assertGreaterEqual(outcome.elapsed_nanos, 0)
             self.assertIsNone(outcome.retry.log)
 
-        rng = SequenceRandom([5, 6])
-        with patch("bzfs_main.util.retry._thread_local_rng", return_value=rng):
-            actual = call_with_retries(
-                fn,
-                policy=retry_policy,
-                backoff=recording_strategy,
-                after_attempt=after_attempt,
-                log=None,
-            )
+        actual = call_with_retries(
+            fn,
+            policy=retry_policy,
+            backoff=recording_strategy,
+            after_attempt=after_attempt,
+            log=None,
+        )
 
         self.assertEqual("ok", actual)
         self.assertEqual([0, 1, 2], calls)
+        rng_factory.assert_called_once_with()
+        self.assertEqual([call(4, 12), call(4, 15)], rng.randint.call_args_list)
         self.assertEqual([retry_policy.initial_max_sleep_nanos, 5], seen_state)
         self.assertEqual([5, 6], retry_sleep_nanos)
 
@@ -1471,23 +1470,3 @@ class TestWrap(unittest.IsolatedAsyncioTestCase):
         self.assertEqual("unavailable", await func2(TimeoutError()))
         with self.assertRaises(ValueError):
             await func2(ValueError())
-
-
-#############################################################################
-class SequenceRandom:
-    """Deterministic `randint()` provider for backoff strategy tests."""
-
-    def __init__(self, values: list[int]) -> None:
-        self._values = values
-        self._idx = 0
-
-    def randint(self, a: int, b: int) -> int:
-        if a > b:
-            raise AssertionError(f"Invalid randint range: [{a}, {b}]")
-        if self._idx >= len(self._values):
-            raise AssertionError("SequenceRandom exhausted")
-        value = self._values[self._idx]
-        self._idx += 1
-        if not (a <= value <= b):
-            raise AssertionError(f"SequenceRandom value {value} not in [{a}, {b}]")
-        return value
