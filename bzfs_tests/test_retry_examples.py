@@ -333,6 +333,7 @@ MAX_ELAPSED_NANOS_FACTORY: Final[Callable[[], dict[RetryableErrorCategory | None
 
 class TestGiveupExamples(unittest.TestCase):
     def test_category_giveup(self) -> None:
+        retried_after: list[int] = []
 
         def unreliable_operation(attempt: Attempt) -> str:
             if attempt.number <= 3:
@@ -345,6 +346,7 @@ class TestGiveupExamples(unittest.TestCase):
         retry_policy = RetryPolicy(
             max_delay_secs=60,
             timeout_secs=600,
+            timing=RetryTiming(sleep=lambda _nanos, attempt: retried_after.append(attempt.number)),
         )
         log = logging.getLogger(__name__)
         actual: str = call_with_retries(
@@ -373,7 +375,9 @@ class TestGiveupExamples(unittest.TestCase):
             log=log,
         )
         self.assertEqual("ok", actual)
+        self.assertEqual([1, 2, 3], retried_after)
 
+        retried_after.clear()
         with self.assertRaises(ValueError) as cm:
             _result: str = call_with_retries(
                 fn=unreliable_operation,
@@ -395,6 +399,7 @@ class TestGiveupExamples(unittest.TestCase):
                 log=log,
             )
         self.assertIn("oops", cm.exception.args)
+        self.assertEqual([1], retried_after)
 
 
 #############################################################################
