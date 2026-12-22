@@ -24,6 +24,7 @@ import selectors
 import shutil
 import subprocess
 import tempfile
+import threading
 import time
 import types
 import unittest
@@ -404,16 +405,21 @@ class TestHelperFunctions(unittest.TestCase):
         reporter.enqueue_pv_log_file(pv_log_file)
         self.assertSetEqual(set(), reporter._file_name_set)
         self.assertSetEqual({pv_log_file}, reporter._file_name_queue)
+        open_attempted = threading.Event()
 
         def mock_open(*args: Any, **kwargs: Any) -> Any:
             if args[0] == pv_log_file:
+                open_attempted.set()
                 raise FileNotFoundError(f"File {pv_log_file} disappeared before opening.")
             return open(*args, **kwargs)
 
         with patch.object(progress_reporter, "open_nofollow", mock_open):
             reporter.start()
-            time.sleep(0.1)  # Give the reporter thread a moment to attempt to open the file
-            reporter.stop()
+            try:
+                # Wait for the reporter to try opening the missing log before stopping it, even on a busy machine.
+                self.assertTrue(open_attempted.wait(timeout=5), "Reporter did not try to open the pv log")
+            finally:
+                reporter.stop()
 
         mock_log.warning.assert_called_with(
             "ProgressReporter: pv log file disappeared before initial open, skipping: %s", pv_log_file
