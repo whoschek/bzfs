@@ -121,7 +121,7 @@ class MiniJob(Protocol):
     """Minimal Job interface required by the connections module; for loose coupling."""
 
     @property
-    def timeout_nanos(self) -> int | None:
+    def deadline_nanos(self) -> int | None:
         """Timeout timestamp aka instant in time, in monotonic nanoseconds, or None when no timeout applies."""
 
     @property
@@ -336,24 +336,24 @@ def create_simple_minijob(
     @dataclass(frozen=True, **KW_ONLY)  # aka immutable
     @final
     class SimpleMiniJob:
-        timeout_nanos: int | None  # timestamp aka instant in time
+        deadline_nanos: int | None  # timestamp aka instant in time
         timeout_duration_nanos: int | None  # duration (not a timestamp); for logging only
         subprocesses: Subprocesses
 
     t_duration_nanos: int | None = None if timeout_duration_secs is None else int(timeout_duration_secs * 1_000_000_000)
-    timeout_nanos: int | None = None if t_duration_nanos is None else time.monotonic_ns() + t_duration_nanos
+    deadline_nanos: int | None = None if t_duration_nanos is None else time.monotonic_ns() + t_duration_nanos
     subprocesses = Subprocesses() if subprocesses is None else subprocesses
-    return SimpleMiniJob(timeout_nanos=timeout_nanos, timeout_duration_nanos=t_duration_nanos, subprocesses=subprocesses)
+    return SimpleMiniJob(deadline_nanos=deadline_nanos, timeout_duration_nanos=t_duration_nanos, subprocesses=subprocesses)
 
 
 #############################################################################
 def timeout(job: MiniJob) -> float | None:
     """Raises TimeoutExpired if necessary, else returns the number of seconds left until timeout is to occur."""
-    timeout_nanos: int | None = job.timeout_nanos
-    if timeout_nanos is None:
+    deadline_nanos: int | None = job.deadline_nanos
+    if deadline_nanos is None:
         return None  # never raise a timeout
     assert job.timeout_duration_nanos is not None
-    delta_nanos: int = timeout_nanos - time.monotonic_ns()
+    delta_nanos: int = deadline_nanos - time.monotonic_ns()
     if delta_nanos <= 0:
         raise subprocess.TimeoutExpired("_timeout", timeout=job.timeout_duration_nanos / 1_000_000_000)
     return delta_nanos / 1_000_000_000  # seconds

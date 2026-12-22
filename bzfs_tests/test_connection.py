@@ -681,7 +681,7 @@ class TestSimpleMiniJob(AbstractTestCase):
 
     def test_initialization_defaults(self) -> None:
         j = connection.create_simple_minijob()
-        self.assertIsNone(j.timeout_nanos)
+        self.assertIsNone(j.deadline_nanos)
         self.assertIsNone(j.timeout_duration_nanos)
         self.assertIsNotNone(j.subprocesses)
 
@@ -689,7 +689,7 @@ class TestSimpleMiniJob(AbstractTestCase):
     def test_timeout_fields_from_duration(self, mock_monotonic: MagicMock) -> None:
         j = connection.create_simple_minijob(timeout_duration_secs=0.987654321)
         self.assertEqual(987654321, j.timeout_duration_nanos)
-        self.assertEqual(1_000_000_000 + 987_654_321, j.timeout_nanos)
+        self.assertEqual(1_000_000_000 + 987_654_321, j.deadline_nanos)
         mock_monotonic.assert_called_once_with()
 
 
@@ -885,7 +885,7 @@ class TestRunSshCommand(AbstractTestCase):
     def setUp(self) -> None:
         self.job = bzfs.Job()
         self.job.params = make_fake_params()
-        self.job.timeout_nanos = None
+        self.job.deadline_nanos = None
         self.remote = _FakeRemote(location="dst", ssh_user_host="")
         self.conn_pools = ConnectionPools(remote=self.remote, capacities={SHARED: 1})
         self.conn_pool = self.conn_pools.pool(SHARED)
@@ -1046,7 +1046,7 @@ class TestRefreshSshConnection(AbstractTestCase):
     def setUp(self) -> None:
         self.job = bzfs.Job()
         self.job.params = make_fake_params()
-        self.job.timeout_nanos = None
+        self.job.deadline_nanos = None
         self.remote = _FakeRemote(
             params=self.job.params,
             location="dst",
@@ -1272,19 +1272,19 @@ class TestTimeout(AbstractTestCase):
 
     def test_no_timeout_returns_none(self) -> None:
         self.assertIsNone(connection.timeout(self.job))
-        self.job.timeout_nanos = None
+        self.job.deadline_nanos = None
         self.job.timeout_duration_nanos = None
         self.assertIsNone(connection.timeout(self.job))
 
     def test_expired_timeout_raises(self) -> None:
         self.job.timeout_duration_nanos = 1
-        self.job.timeout_nanos = time.monotonic_ns() - self.job.timeout_duration_nanos
+        self.job.deadline_nanos = time.monotonic_ns() - self.job.timeout_duration_nanos
         with self.assertRaises(subprocess.TimeoutExpired):
             connection.timeout(self.job)
 
     def test_seconds_remaining_returned(self) -> None:
         self.job.timeout_duration_nanos = 1_000_000_000
-        self.job.timeout_nanos = time.monotonic_ns() + self.job.timeout_duration_nanos
+        self.job.deadline_nanos = time.monotonic_ns() + self.job.timeout_duration_nanos
         result = connection.timeout(self.job)
         assert result is not None
         self.assertGreaterEqual(result, 0.0)

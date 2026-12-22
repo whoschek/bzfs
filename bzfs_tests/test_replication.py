@@ -432,7 +432,7 @@ class TestReplication(AbstractTestCase):
         for prefix, reason, suffix in cases:
             with self.subTest(prefix=prefix, reason=reason):
                 job = _make_job(r2r_mode="off", shell_program_local="sh")
-                job.timeout_nanos = None
+                job.deadline_nanos = None
                 stderr = f"TIME        SENT   SNAPSHOT\n{prefix}{reason}{suffix}"
                 job.subprocesses.subprocess_run.return_value = subprocess.CompletedProcess(
                     ["sh", "-c", pipeline], 0, stdout="", stderr=stderr

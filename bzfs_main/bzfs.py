@@ -288,7 +288,7 @@ class Job:
         self.progress_reporter: ProgressReporter  # initialized in run_tasks() after options and logging are available
         self.is_first_replication_task: Final[SynchronizedBool] = SynchronizedBool(True)
         self.replication_start_time_nanos: int = time.monotonic_ns()
-        self.timeout_nanos: int | None = None  # timestamp aka instant in time
+        self.deadline_nanos: int | None = None  # timestamp aka instant in time
         self.timeout_duration_nanos: int | None = None  # duration (not a timestamp); for logging only
         self.cache: SnapshotCache = SnapshotCache(self)
         self.stats_lock: Final[threading.Lock] = threading.Lock()
@@ -418,7 +418,7 @@ class Job:
         with xfinally(lambda: self.progress_reporter.stop()):
             daemon_stoptime_nanos: int = time.monotonic_ns() + p.daemon_lifetime_nanos
             while True:  # loop for daemon mode
-                self.timeout_nanos = (
+                self.deadline_nanos = (
                     None if p.timeout_duration_nanos is None else time.monotonic_ns() + p.timeout_duration_nanos
                 )
                 self.all_dst_dataset_exists.clear()
@@ -433,7 +433,7 @@ class Job:
                     p.curr_zfs_send_program_opts = list(p.zfs_send_program_opts)
                     p.curr_zfs_send_resume_opts = list(p.zfs_send_resume_opts)
                     if p.daemon_lifetime_nanos > 0:
-                        self.timeout_nanos = (
+                        self.deadline_nanos = (
                             None if p.timeout_duration_nanos is None else time.monotonic_ns() + p.timeout_duration_nanos
                         )
                     recurs_sep = " " if p.recursive_flag else ""
