@@ -142,10 +142,12 @@ class TestIncrementalSendSteps(unittest.TestCase):
         assert max_length >= 0
         testcases: list[defaultdict[str | None, list[str]]] = []
         for L in range(max_length + 1):  # noqa: N806
+            by_daily_count: defaultdict[int, list[tuple[str, ...]]] = defaultdict(list)
+            # compute a permutation of several 'd' and 'h' chars that represents the snapshot series
+            for series in itertools.product("dh", repeat=L):
+                by_daily_count[series.count("d")].append(series)  # e.g. "ddddh" has 4 daily snapshots
             for N in range(L + 1):  # noqa: N806
-                steps: str = "d" * N + "h" * (L - N)  # e.g. "ddddh"
-                # compute a permutation of several 'd' and 'h' chars that represents the snapshot series
-                for permutation in sorted(set(itertools.permutations(steps, len(steps)))):  # e.g. permutation = "dhddd"
+                for permutation in by_daily_count[N]:
                     snaps: defaultdict[str | None, list[str]] = defaultdict(list)
                     count: defaultdict[str, int] = defaultdict(int)
                     for char in permutation:
