@@ -715,8 +715,8 @@ class TestDetectAvailablePrograms(AbstractTestCase):
 
 #############################################################################
 class TestDetectAvailableProgramsRemote(AbstractTestCase):
-    def _setup(self) -> tuple[bzfs.Job, Remote]:
-        args = self.argparser_parse_args(["src", "dst"])
+    def _setup(self, *extra_args: str) -> tuple[bzfs.Job, Remote]:
+        args = self.argparser_parse_args(["src", "dst", *extra_args])
         p = self.make_params(args=args)
         job = bzfs.Job()
         job.params = p
@@ -965,7 +965,7 @@ class TestDetectAvailableProgramsRemote(AbstractTestCase):
 
     def test_ssh_transport_error_during_zfs_version_dies(self) -> None:
         """Uses the real ssh CLI to trigger an ssh transport error during 'zfs --version' detection."""
-        job, remote = self._setup()
+        job, remote = self._setup("--retry-max-sleep-secs=0")
         p = job.params
         # Mark ssh as available on the local host so Remote.is_ssh_available() passes.
         p.available_programs["local"] = {"ssh": ""}
@@ -981,9 +981,14 @@ class TestDetectAvailableProgramsRemote(AbstractTestCase):
             capacities={SHARED: remote.max_concurrent_ssh_sessions_per_tcp_connection, DEDICATED: 1},
         )
 
-        with self.assertRaises(SystemExit) as cm, suppress_output():
+        with (
+            patch.object(job, "run_ssh_command", wraps=job.run_ssh_command) as run,
+            self.assertRaises(SystemExit) as cm,
+            suppress_output(),
+        ):
             bzfs_main.detect._detect_available_programs_remote(job, remote, remote.ssh_user_host)
 
+        self.assertEqual(3, run.call_count)
         msg = str(cm.exception)
         self.assertIn("ssh exit code 255:", msg)
         self.assertIn("ssh: ", msg)
