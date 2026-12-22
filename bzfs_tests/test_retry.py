@@ -55,6 +55,7 @@ from bzfs_main.util.retry import (
     RetryTemplate,
     RetryTerminationError,
     RetryTiming,
+    _format_duration,
     after_attempt_log_failure,
     all_giveup,
     any_giveup,
@@ -941,27 +942,42 @@ class TestCallWithRetries(unittest.TestCase):
         self.assertEqual("Retrying connect ", logconfig.format_msg(outcome))
 
     def test_default_format_duration(self) -> None:
-        """Check unit boundaries and rounding for retry logs, including long timeouts expressed in seconds."""
+        """Check duration formatting and rounding for retry log messages."""
         format_duration = RetryLogConfig().format_duration
         self.assertEqual("0ns", format_duration(0))
+        self.assertEqual("1ns", format_duration(1))
         self.assertEqual("999ns", format_duration(999))
+        self.assertEqual("-999ns", _format_duration(-999))
         self.assertEqual("1μs", format_duration(1_000))
-        self.assertEqual("12.3μs", format_duration(12_346))
+        self.assertEqual("5μs", format_duration(5_000))
+        self.assertEqual("9.9μs", format_duration(9_940))
+        self.assertEqual("10μs", format_duration(9_990))
+        self.assertEqual("10μs", format_duration(10_140))
+        self.assertEqual("-10μs", format_duration(-10_440))
+        self.assertEqual("-11μs", format_duration(-10_540))
+        self.assertEqual("789μs", format_duration(789_000))
+        self.assertEqual("1000μs", format_duration(999_999))
         self.assertEqual("1ms", format_duration(1_000_000))
-        self.assertEqual("8.8ms", format_duration(8_790_000))
         self.assertEqual("1s", format_duration(1_000_000_000))
-        self.assertEqual("1.5s", format_duration(1_490_000_000))
-        self.assertEqual("60s", format_duration(60_000_000_000))
+        self.assertEqual("1s", format_duration(1_000_100_000))
+        self.assertEqual("1.1s", format_duration(1_100_100_000))
+        self.assertEqual("11s", format_duration(11_100_100_000))
+        self.assertEqual("1m", format_duration(60 * 1_000_000_000))
+        self.assertEqual("1h", format_duration(60 * 60 * 1_000_000_000))
+        self.assertEqual("1d", format_duration(86400 * 1_000_000_000))
+        self.assertEqual("1.5 ms", _format_duration(1_490_000, separator=" "))
+        self.assertEqual("-999 ns", _format_duration(-999, separator=" "))
 
     def test_call_with_retries_format_msg_receives_outcome(self) -> None:
         """Uses one retry to check that format_msg can distinguish retrying from exhaustion."""
         logconfig = RetryLogConfig(format_msg=lambda outcome: "Budget " if outcome.is_exhausted else "Retry ")
         policy = RetryPolicy(max_attempts=2, max_delay_secs=0, logconfig=logconfig)
-        log = logging.getLogger(self.id())
-        with self.assertLogs(log) as logs, self.assertRaises(RetryExhaustedError):
+        log = MagicMock(spec=Logger)
+        with self.assertRaises(RetryExhaustedError):
             call_with_retries(MagicMock(side_effect=RetryableError("fail")), policy=policy, log=log)
-        self.assertTrue(logs.records[0].getMessage().startswith("Retry "))
-        self.assertTrue(logs.records[1].getMessage().startswith("Budget exhausted"))
+        retry, exhausted = log.log.call_args_list
+        self.assertTrue(retry.args[2].startswith("Retry "))
+        self.assertTrue(exhausted.args[2].startswith("Budget exhausted"))
 
     def test_call_with_retries_custom_log_levels(self) -> None:
         """Ensures call_with_retries uses provided info and warning log levels."""

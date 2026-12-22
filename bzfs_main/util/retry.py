@@ -117,7 +117,7 @@ Example Usage:
 
     # Sample log output:
     # INFO:Retrying connect [1/10] in 8.8ms ...
-    # INFO:Retrying connect [2/10] in 90.1ms ...
+    # INFO:Retrying connect [2/10] in 90ms ...
     # INFO:Retrying connect [3/10] in 372ms ...
     # ok
 
@@ -305,12 +305,12 @@ def call_with_retries(
     on_retryable_error: Callable[[AttemptOutcome], None] = noop,  # e.g. count failures (RetryableError) caught by retry loop
     on_exhaustion: Callable[[AttemptOutcome], _T] = on_exhaustion_raise,  # raise error or return fallback value
     log: logging.Logger | None = None,  # set this to ``None`` to disable logging
-    call_context: object = None,  # optional info passed into `Attempt` object and thus to all callbacks; e.g. a operation name
+    call_context: object = None,  # optional info passed into Attempt object and thus to all callbacks; e.g. a operation name
 ) -> _T:
     """Runs the function ``fn`` and returns its result; retries on failure as indicated by policy; thread-safe.
 
-    By default on exhaustion, call_with_retries() either re-raises the last underlying ``RetryableError.__cause__``, or raises
-    ``RetryExhaustedError`` (wrapping the last ``RetryableError``), like so:
+    By default on exhaustion, call_with_retries() either re-raises the last underlying ``RetryableError.__cause__``,
+    or raises ``RetryExhaustedError`` (wrapping the last ``RetryableError``), like so:
     - if ``RetryPolicy.reraise`` is True and the last ``RetryableError.__cause__`` is not None, re-raise the last
       ``RetryableError.__cause__`` with its original context and traceback. If the cause has no traceback, use the
       traceback of the last ``RetryableError``.
@@ -931,13 +931,23 @@ def _format_pair(first: object, second: object) -> str:
     return f"[{first}/{second}]"
 
 
-def _format_duration(nanos: int) -> str:
+def _format_duration(nanos: int, *, separator: str = "") -> str:
     """Default implementation of ``format_duration`` callback for RetryLogConfig; thread-safe.
-    Formats nonnegative nanoseconds, using at most one decimal place."""
-    for scale, unit in ((1_000_000_000, "s"), (1_000_000, "ms"), (1_000, "μs")):
-        if nanos >= scale:
-            return f"{nanos / scale:.1f}".removesuffix(".0") + unit
-    return f"{nanos}ns"
+    Formats nanoseconds as ns, μs, ms, s, m, h, d, rounding to at most one decimal place for scaled magnitudes below 10."""
+    abs_nanos: int = abs(nanos)
+    for scale, unit in (
+        (24 * 60 * 60 * 1_000_000_000, "d"),
+        (60 * 60 * 1_000_000_000, "h"),
+        (60 * 1_000_000_000, "m"),
+        (1_000_000_000, "s"),
+        (1_000_000, "ms"),
+        (1_000, "μs"),
+    ):
+        if abs_nanos >= scale:
+            num: float = nanos / scale
+            formatted_num: str = f"{num:.1f}".rstrip("0").rstrip(".") if abs(num) < 10 else str(round(num))
+            return f"{formatted_num}{separator}{unit}"
+    return f"{nanos}{separator}ns"
 
 
 @dataclass(frozen=True, **_KW_ONLY)

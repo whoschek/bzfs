@@ -87,8 +87,10 @@ from bzfs_main.util.connection import (
 from bzfs_main.util.retry import (
     Attempt,
     RetryableError,
+    RetryExhaustedError,
     RetryPolicy,
     RetryTerminationError,
+    call_with_retries,
 )
 from bzfs_main.util.utils import (
     DESCENDANTS_RE_SUFFIX,
@@ -1026,6 +1028,24 @@ class TestArgumentParser(AbstractTestCase):
                     expected,
                     (policy.min_delay_secs, policy.initial_max_delay_secs, policy.max_delay_secs, policy.timeout_secs),
                 )
+
+    def test_retry_policy_uses_bzfs_duration_formatter(self) -> None:
+        """Check that Params selects the bzfs duration formatter (which uses higher precision) for retry warnings."""
+        args = self.argparser_parse_args(["src", "dst", "--retry-max-elapsed-secs=1.2345"])
+        for policy, expected in (
+            (RetryPolicy.from_namespace(args), "[1.2s/1.2s]"),
+            (self.make_params(args).retry_policy, "[1.23s/1.23s]"),
+        ):
+            with self.subTest(expected=expected):
+                timing = policy.timing.copy(monotonic_ns=MagicMock(side_effect=[0, policy.timeout_nanos]))
+                fail = MagicMock(side_effect=RetryableError("fail"))
+                log = MagicMock(spec=logging.Logger)
+                with self.assertRaises(RetryExhaustedError):
+                    call_with_retries(fail, policy=policy.copy(timing=timing), log=log)
+                log.log.assert_called_once()
+                level, _, message = log.log.call_args.args
+                self.assertEqual(logging.WARNING, level)
+                self.assertIn(expected, message)
 
     def test_help(self) -> None:
         parser = bzfs.argument_parser()
