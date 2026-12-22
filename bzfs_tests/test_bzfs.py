@@ -280,7 +280,7 @@ class TestHelperFunctions(AbstractTestCase):
     ) -> list[str] | None:
         # Assumes that src_datasets and basis_src_datasets are both sorted (and thus root_datasets is sorted too)
         src_datasets_set = set(src_datasets)
-        root_datasets = sorted(bzfs.Job().find_root_datasets(sort_datasets(src_datasets)))
+        root_datasets = sorted(bzfs.Job.find_root_datasets(sort_datasets(src_datasets)))
         for basis_dataset in basis_src_datasets:
             for root_dataset in root_datasets:
                 if is_descendant(basis_dataset, of_root_dataset=root_dataset):
@@ -295,7 +295,7 @@ class TestHelperFunctions(AbstractTestCase):
         # Assumes that src_datasets and basis_src_datasets are both sorted (and thus root_datasets is sorted too)
         datasets = sort_datasets(datasets)
         basis_datasets = sort_datasets(basis_datasets)
-        root_datasets = bzfs.Job().find_root_datasets(datasets)
+        root_datasets = bzfs.Job.find_root_datasets(datasets)
         datasets_set: set[str] = set(datasets)
         i = 0
         j = 0
