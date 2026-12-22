@@ -18,7 +18,7 @@ correctly."""
 from __future__ import (
     annotations,
 )
-import time
+import threading
 import unittest
 from collections.abc import (
     Iterable,
@@ -61,27 +61,9 @@ def dummy_fn_ordered(cmd: list[str], batch: list[str]) -> tuple[list[str], list[
     return cmd, batch
 
 
-def dummy_fn_unordered(cmd: list[str], batch: list[str]) -> tuple[list[str], list[str]]:
-    if cmd[0] == "zfslist1":
-        time.sleep(0.2)
-    elif cmd[0] == "zfslist2":
-        time.sleep(0.1)
-    return cmd, batch
-
-
 def dummy_fn_raise(cmd: list[str], batch: list[str]) -> tuple[list[str], list[str]]:
     if cmd[0] == "fail":
         raise ValueError("Intentional failure")
-    return cmd, batch
-
-
-def dummy_fn_race(cmd: list[str], batch: list[str]) -> tuple[list[str], list[str]]:
-    if cmd[0] == "zfslist1":
-        time.sleep(0.3)
-    elif cmd[0] == "zfslist2":
-        time.sleep(0.2)
-    elif cmd[0] == "zfslist3":
-        time.sleep(0.1)
     return cmd, batch
 
 
@@ -131,12 +113,8 @@ class TestItrSshCmdParallel(AbstractTestCase):
         self.assertEqual(self.expected_ordered_2, results)
 
     def test_unordered_with_max_batch_items_2(self) -> None:
-        results = list(
-            itr_ssh_cmd_parallel(
-                self.job, self.r, self.cmd_args_list_2, dummy_fn_unordered, max_batch_items=2, ordered=False
-            )
-        )
-        self.assertEqual(sorted(self.expected_ordered_2), sorted(results))
+        """Check that complete two-item batches can overtake a blocked first batch without losing results."""
+        self._assert_unordered(self.cmd_args_list_2, self.expected_ordered_2, max_batch_items=2)
 
     def test_ordered_with_max_batch_items_3(self) -> None:
         results = list(
@@ -145,12 +123,8 @@ class TestItrSshCmdParallel(AbstractTestCase):
         self.assertEqual(self.expected_ordered_3, results)
 
     def test_unordered_with_max_batch_items_3(self) -> None:
-        results = list(
-            itr_ssh_cmd_parallel(
-                self.job, self.r, self.cmd_args_list_3, dummy_fn_unordered, max_batch_items=3, ordered=False
-            )
-        )
-        self.assertEqual(sorted(self.expected_ordered_3), sorted(results))
+        """Check that a partial batch can overtake a blocked first batch without losing results."""
+        self._assert_unordered(self.cmd_args_list_3, self.expected_ordered_3, max_batch_items=3)
 
     def test_exception_propagation_ordered(self) -> None:
         cmd_args_list: list[tuple[list[str], Iterable[str]]] = [(["ok"], ["a1", "a2"]), (["fail"], ["b1", "b2"])]
@@ -175,6 +149,7 @@ class TestItrSshCmdParallel(AbstractTestCase):
         self.assertTrue(caught_exception, "Expected exception was not raised in unordered mode..")
 
     def test_unordered_thread_scheduling(self) -> None:
+        """Verify that another command can yield a result while the first command is still running."""
         cmd_args_list: list[tuple[list[str], Iterable[str]]] = [
             (["zfslist1"], ["a1"]),
             (["zfslist2"], ["b1"]),
@@ -185,10 +160,28 @@ class TestItrSshCmdParallel(AbstractTestCase):
             (["zfslist2"], ["b1"]),
             (["zfslist3"], ["c1"]),
         ]
-        unordered_results = list(
-            itr_ssh_cmd_parallel(self.job, self.r, cmd_args_list, dummy_fn_race, max_batch_items=1, ordered=False)
-        )
-        self.assertEqual(sorted(expected_ordered), sorted(unordered_results))
+        self._assert_unordered(cmd_args_list, expected_ordered, max_batch_items=1)
+
+    def _assert_unordered(
+        self,
+        cmd_args_list: list[tuple[list[str], Iterable[str]]],
+        expected: list[tuple[list[str], list[str]]],
+        *,
+        max_batch_items: int,
+    ) -> None:
+        """Hold the first batch until the other worker delivers a result. The timeout only guards against deadlock."""
+        release_first = threading.Event()
+
+        def run(cmd: list[str], batch: list[str]) -> tuple[list[str], list[str]]:
+            if (cmd, batch) == expected[0]:
+                self.assertTrue(release_first.wait(timeout=5), "No other batch yielded while the first was blocked")
+            return cmd, batch
+
+        results = itr_ssh_cmd_parallel(self.job, self.r, cmd_args_list, run, max_batch_items=max_batch_items, ordered=False)
+        first = next(results)
+        release_first.set()
+        self.assertNotEqual(expected[0], first)
+        self.assertCountEqual(expected, [first, *results])
 
     def test_empty_cmd_args_list_ordered(self) -> None:
         results = list(itr_ssh_cmd_parallel(self.job, self.r, [], dummy_fn_ordered, max_batch_items=2, ordered=True))
