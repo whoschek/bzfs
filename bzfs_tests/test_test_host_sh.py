@@ -22,7 +22,6 @@ from __future__ import (
 )
 import os
 import shutil
-import stat
 import subprocess
 import tempfile
 import unittest
@@ -40,6 +39,7 @@ def suite() -> unittest.TestSuite:
 
 
 #############################################################################
+@unittest.skipIf(os.getenv("bzfs_test_mode") in ("unit", "smoke"), "Skip slow test_host.sh subprocesses")
 @unittest.skipIf(shutil.which("bash") is None, "Requires bash")
 class TestRemotePathValidation(unittest.TestCase):
     def setUp(self) -> None:
@@ -94,40 +94,33 @@ class TestRemotePathValidation(unittest.TestCase):
                 self.assertEqual("rsync_called\n", marker_content)
 
     def _run_test_host_with_stubs(self, remote_path: str) -> tuple[subprocess.CompletedProcess[str], str | None]:
-        """Runs `test_host.sh` with stubbed rsync/ssh and returns process + marker content."""
-        # The test prepends a tmp dir to PATH env var so `test_host.sh` only invokes dummy/stub `rsync`/`ssh` executables.
-        # The stubs record whether they were invoked by appending a line to a marker file.
+        """Use an isolated PATH so even 'command rsync' and 'command ssh' reach only the executable stubs."""
         with tempfile.TemporaryDirectory(prefix="bzfs_test_test_host_") as tmpdir:
-            marker_file = Path(os.path.join(tmpdir, "stub_called.txt"))
-            self._write_executable_stub(
-                Path(os.path.join(tmpdir, "rsync")),
-                f"#!/usr/bin/env sh\necho rsync_called >> {marker_file!s}\nexit 99\n",
-            )
-            self._write_executable_stub(
-                Path(os.path.join(tmpdir, "ssh")),
-                f"#!/usr/bin/env sh\necho ssh_called >> {marker_file!s}\nexit 98\n",
-            )
+            self.assertNotIn(":", tmpdir, "The temporary directory must be a single PATH entry")
+            for name in ("bash", "realpath", "dirname"):
+                executable = shutil.which(name)
+                assert executable is not None, name
+                Path(tmpdir, name).symlink_to(os.path.abspath(executable))
+            for name, status in (("rsync", 99), ("ssh", 98)):
+                stub = Path(tmpdir, name)
+                stub.write_text(f'#!/bin/sh\necho {name}_called >> "$marker_file"\nexit {status}\n', encoding="utf-8")
+                stub.chmod(0o700)
 
-            env = os.environ.copy()
-            env["PATH"] = f"{tmpdir}{os.pathsep}{env.get('PATH', '')}"
-            env["bzfs_test_remote_userhost"] = "u@h"
-            env["bzfs_test_remote_path"] = remote_path
-            env["bzfs_test_remote_private_key"] = "_my_test_dummy_"
-
-            marker_file.unlink(missing_ok=True)
+            marker_file = Path(tmpdir, "stub_called.txt")
             result = subprocess.run(
                 ["bash", self.script],
                 check=False,
                 cwd=self.repo_root,
-                env=env,
+                env={
+                    "PATH": tmpdir,
+                    "marker_file": str(marker_file),
+                    "bzfs_test_remote_userhost": "u@h",
+                    "bzfs_test_remote_path": remote_path,
+                    "bzfs_test_remote_private_key": "_my_test_dummy_",
+                },
                 stdin=subprocess.DEVNULL,
                 text=True,
                 capture_output=True,
             )
             marker_content = marker_file.read_text(encoding="utf-8") if marker_file.exists() else None
             return result, marker_content
-
-    def _write_executable_stub(self, path: Path, content: str) -> None:
-        """Writes an executable shell stub to `path` with the given `content`."""
-        path.write_text(content, encoding="utf-8")
-        path.chmod(path.stat().st_mode | stat.S_IXUSR)
