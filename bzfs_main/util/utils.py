@@ -265,27 +265,20 @@ def human_readable_bytes(num_bytes: float, *, separator: str = " ", precision: i
 
 def human_readable_duration(duration: float, *, unit: str = "ns", separator: str = "", precision: int | None = None) -> str:
     """Formats a duration in human units, automatically scaling as needed; for example "567ms"."""
-    sign = "-" if duration < 0 else ""
-    t = abs(duration)
     units = ("ns", "μs", "ms", "s", "m", "h", "d")
     i = units.index(unit)
-    if t < 1 and t != 0:
-        nanos = (1, 1_000, 1_000_000, 1_000_000_000, 60 * 1_000_000_000, 60 * 60 * 1_000_000_000, 3600 * 24 * 1_000_000_000)
-        t *= nanos[i]
+    if duration != 0:
+        nanos = (1, 1_000, 1_000_000, 1_000_000_000, 60 * 1_000_000_000, 60 * 60 * 1_000_000_000, 24 * 3600 * 1_000_000_000)
+        duration *= nanos[i]
+        abs_duration = abs(duration)
         i = 0
-    while t >= 1000 and i < 3:
-        t /= 1000
-        i += 1
-    if i >= 3:
-        while t >= 60 and i < 5:
-            t /= 60
+        while i + 1 < len(nanos) and abs_duration >= nanos[i + 1]:
             i += 1
-    if i >= 5:
-        while t >= 24 and i < len(units) - 1:
-            t /= 24
-            i += 1
-    formatted_num = human_readable_float(t) if precision is None else f"{t:.{precision}f}"
-    return f"{sign}{formatted_num}{separator}{units[i]}"
+        duration /= nanos[i]
+    if precision is not None and round(duration, precision) == 0:
+        duration = 0.0  # normalize negative zero before fixed-precision formatting
+    formatted_num = human_readable_float(duration) if precision is None else f"{duration:.{precision}f}"
+    return f"{formatted_num}{separator}{units[i]}"
 
 
 def human_readable_float(number: float) -> str:

@@ -977,8 +977,10 @@ class TestHumanReadable(unittest.TestCase):
         ms = 1000_000
         self.assertEqual("0ns", human_readable_duration(0))
         self.assertEqual("3ns", human_readable_duration(3))
+        self.assertEqual("-3ns", human_readable_duration(-3))
         self.assertEqual("3μs", human_readable_duration(3 * 1000))
         self.assertEqual("3ms", human_readable_duration(3 * ms))
+        self.assertEqual("-3ms", human_readable_duration(-3 * ms))
         self.assertEqual("1s", human_readable_duration(1000 * ms))
         self.assertEqual("3s", human_readable_duration(3000 * ms))
         self.assertEqual("3m", human_readable_duration(3000 * 60 * ms))
@@ -992,6 +994,8 @@ class TestHumanReadable(unittest.TestCase):
         self.assertEqual("2.08m", human_readable_duration(125 * 1000 * 1000 * 1000))
 
         self.assertEqual("0s", human_readable_duration(0, unit="s"))
+        self.assertEqual("0.00s", human_readable_duration(0, unit="s", precision=2))
+        self.assertEqual("0.0s", human_readable_duration(-0.0, unit="s", precision=1))
         self.assertEqual("3s", human_readable_duration(3, unit="s"))
         self.assertEqual("3m", human_readable_duration(3 * 60, unit="s"))
         self.assertEqual("0h", human_readable_duration(0, unit="h"))
@@ -1013,6 +1017,15 @@ class TestHumanReadable(unittest.TestCase):
         self.assertEqual("2.6ns", human_readable_duration(2.567, precision=1))
         self.assertEqual("2.57ns", human_readable_duration(2.567, precision=2))
         self.assertEqual("2.57ns", human_readable_duration(2.567, precision=None))
+        self.assertEqual("-2.57ns", human_readable_duration(-2.567, precision=2))
+        self.assertEqual("0ns", human_readable_duration(-0.001))
+        self.assertEqual("0ns", human_readable_duration(-0.3, precision=0))
+        self.assertEqual("0.00ns", human_readable_duration(-0.001, precision=2))
+        self.assertEqual("-0.01ns", human_readable_duration(-0.006, precision=2))
+        self.assertEqual("0ns", human_readable_duration(-0.000001, unit="μs"))
+        self.assertEqual("0ns", human_readable_duration(-0.0003, unit="μs", precision=0))
+        self.assertEqual("0.00ns", human_readable_duration(-0.000001, unit="μs", precision=2))
+        self.assertEqual("-0.01ns", human_readable_duration(-0.000006, unit="μs", precision=2))
 
     def test_percent(self) -> None:
         self.assertEqual("3=30%", percent(3, 10))
