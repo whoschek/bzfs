@@ -2186,29 +2186,21 @@ class TestPIDExists(unittest.TestCase):
 
 #############################################################################
 class TestTerminateProcessSubtree(unittest.TestCase):
-    def setUp(self) -> None:
-        self.children: list[subprocess.Popen[Any]] = []
-
-    def tearDown(self) -> None:
-        for child in self.children:
-            try:
-                child.kill()
-            except OSError:
-                pass
-        self.children = []
-
-    def test_get_descendant_processes(self) -> None:
+    def _start_child_process(self) -> subprocess.Popen[bytes]:
         try:
             subprocess.run(["ps", "-p", str(os.getpid()), "-o", "pid="], stdin=DEVNULL, stdout=PIPE, stderr=PIPE, check=True)
         except PermissionError:
             self.skipTest("ps not permitted/available in this sandboxed environment")
 
-        child = subprocess.Popen(["sleep", "1"], stdin=DEVNULL)
-        self.children.append(child)
-        time.sleep(0.1)
-        descendants = _get_descendant_processes([os.getpid()])
-        self.assertEqual(1, len(descendants))
-        self.assertIn(child.pid, descendants[0], "Child PID not found in descendants")
+        # Start a child process that waits for input. A Popen context mgr exit closes stdin and reaps it.
+        return subprocess.Popen(["cat"], stdin=PIPE, stdout=DEVNULL)
+
+    def test_get_descendant_processes(self) -> None:
+        with self._start_child_process() as child:
+            descendants = _get_descendant_processes([os.getpid()])
+            self.assertEqual(1, len(descendants))
+            self.assertIn(child.pid, descendants[0], "Child PID not found in descendants")
+            self.assertIsNone(child.poll(), "Child process should still be alive")
 
     @patch("bzfs_main.util.utils.subprocess.run")
     def test_get_descendant_processes_permission_denied_returns_empty_per_root(self, mock_run: MagicMock) -> None:
@@ -2238,18 +2230,12 @@ class TestTerminateProcessSubtree(unittest.TestCase):
         mock_kill.assert_any_call(other, signal.SIGTERM)
 
     def test_terminate_process_subtree_excluding_current(self) -> None:
-        try:
-            subprocess.run(["ps", "-p", str(os.getpid()), "-o", "pid="], stdin=DEVNULL, stdout=PIPE, stderr=PIPE, check=True)
-        except PermissionError:
-            self.skipTest("ps not permitted/available in this sandboxed environment")
-
-        child = subprocess.Popen(["sleep", "1"], stdin=DEVNULL)
-        self.children.append(child)
-        time.sleep(0.1)
-        self.assertIsNone(child.poll(), "Child process should be running before termination")
-        terminate_process_subtree(except_current_process=True)
-        time.sleep(0.1)
-        self.assertIsNotNone(child.poll(), "Child process should be terminated")
+        with self._start_child_process() as child:
+            self.assertIsNone(child.poll(), "Child process should be running before termination")
+            terminate_process_subtree(except_current_process=True)
+            # Wait for SIGTERM while stdin is still open so the child cannot exit on EOF
+            self.assertEqual(-signal.SIGTERM, child.wait(timeout=5))
+            self.assertIsNotNone(child.poll(), "Child process should be terminated")
 
     def test_get_descendant_processes_empty_list(self) -> None:
         self.assertEqual([], _get_descendant_processes([]))
