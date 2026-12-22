@@ -104,6 +104,7 @@ from bzfs_tests.abstract_testcase import (
     AbstractTestCase,
 )
 from bzfs_tests.tools import (
+    capture_stderr,
     stop_on_failure_subtest,
     suppress_output,
 )
@@ -783,6 +784,12 @@ class TestAdditionalHelpers(AbstractTestCase):
 
     def test_main_reports_invalid_snapshot_plan(self) -> None:
         """Check fatal status on invalid snapshot plan."""
+
+        def assert_error(expected: str, status: int | str | None, message: str) -> None:
+            self.assertEqual(DIE_STATUS, status, message)
+            self.assertIn(expected, message)
+            self.assertTrue(message.endswith("\n"), repr(message))
+
         with self.assertRaises(SyntaxError) as syntax_error:
             compile(source="{", filename="<plan>", mode="eval")  # SyntaxError wording varies across Python versions
         for option in ("--include-snapshot-plan", "--delete-dst-snapshots-except-plan"):
@@ -793,11 +800,25 @@ class TestAdditionalHelpers(AbstractTestCase):
                 ("{'prod': {'onsite': {'daily': '7'}}}", "Period amount must be a non-negative integer: '7'"),
             ]:
                 with self.subTest(option=option, value=value):
-                    cmd = [sys.executable, "-m", "bzfs_main.bzfs", "--dryrun=send", f"{option}={value}", "src", "dst"]
-                    result = subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True, check=False)
-                    self.assertEqual(DIE_STATUS, result.returncode, result.stderr)
-                    self.assertIn(f"{option}: {reason}", result.stderr)
-                    self.assertTrue(result.stderr.endswith("\n"), repr(result.stderr))
+                    args = ["--dryrun=send", f"{option}={value}", "src", "dst"]
+                    expected = f"{option}: {reason}"
+                    with (
+                        patch.object(sys, "argv", ["bzfs", *args]),
+                        patch.object(bzfs, "set_logging_runtime_defaults"),  # Avoid changing process-wide logging settings.
+                        patch.object(bzfs, "run_main") as run_main,
+                        capture_stderr() as stderr,
+                        self.assertRaises(SystemExit) as error,
+                    ):
+                        bzfs.main()
+                    message = stderr.getvalue()
+                    assert_error(expected, error.exception.code, message)
+                    self.assertIsNone(error.exception.__cause__, message)  # system_exit_hook chains unexpected exceptions.
+                    run_main.assert_not_called()
+
+                    if not (self.is_unit_test or self.is_smoke_test):
+                        cmd = [sys.executable, "-m", "bzfs_main.bzfs", *args]
+                        result = subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True, check=False)
+                        assert_error(expected, result.returncode, result.stderr)
 
     @patch("bzfs_main.bzfs.Job.run_main")
     def test_run_main_delegates_to_job(self, mock_run_main: MagicMock) -> None:
