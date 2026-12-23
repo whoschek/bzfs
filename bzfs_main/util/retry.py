@@ -285,6 +285,7 @@ def on_exhaustion_raise(outcome: AttemptOutcome) -> NoReturn:
             raise cause  # also prepends the current frame to the existing ``cause.__traceback__``
         finally:
             object.__setattr__(cause, "__context__", original_context)  # also works for frozen dataclass exceptions
+            del cause, retryable_error, outcome, policy, original_context  # help gc
     else:
         raise RetryExhaustedError(outcome=outcome) from retryable_error
 
@@ -370,6 +371,8 @@ def call_with_retries(
             attempt_number, call_start_nanos, before_attempt_nanos, before_attempt_nanos, idle_nanos, policy, log, ctx
         )
         fn_exit: Callable[[AttemptOutcome], None] = _noop  # don't report an fn exit if fn() didn't run
+        outcome = None
+        giveup_reason = None
         try:
             if before_attempt is not before_attempt_noop:
                 before_attempt_sleep_nanos: int = before_attempt(attempt)
@@ -387,7 +390,6 @@ def call_with_retries(
         except RetryableError as retryable_error:
             elapsed_nanos: int = monotonic_ns() - call_start_nanos
             is_terminated: Callable[[Attempt], bool] = timing.is_terminated
-            giveup_reason: object | None = None
             sleep_nanos: int = 0
             outcome = AttemptOutcome(attempt, False, False, False, None, elapsed_nanos, sleep_nanos, retryable_error)
             fn_exit(outcome)  # e.g. count retryable failures of fn
@@ -410,7 +412,6 @@ def call_with_retries(
                     sleep(sleep_nanos, attempt)
                     idle_nanos += sleep_nanos
                     if not is_terminated(attempt):
-                        del outcome  # help gc
                         attempt_number += 1
                         continue  # continue retry loop with next attempt
                 else:
@@ -436,6 +437,8 @@ def call_with_retries(
                 fn_exit(outcome)
                 after_attempt(outcome)
             return result
+        finally:
+            del outcome, giveup_reason  # help gc
 
 
 async def call_with_retries_async(
@@ -470,6 +473,8 @@ async def call_with_retries_async(
             attempt_number, call_start_nanos, before_attempt_nanos, before_attempt_nanos, idle_nanos, policy, log, ctx
         )
         fn_exit: Callable[[AttemptOutcome], Awaitable[None] | None] = _noop  # don't report an fn exit if fn() didn't run
+        outcome = None
+        giveup_reason = None
         try:
             if before_attempt is not before_attempt_noop:
                 before_attempt_sleep_nanos: int = await _await_result(before_attempt(attempt))
@@ -487,7 +492,6 @@ async def call_with_retries_async(
         except RetryableError as retryable_error:
             elapsed_nanos: int = monotonic_ns() - call_start_nanos
             is_terminated: Callable[[Attempt], bool] = timing.is_terminated
-            giveup_reason: object | None = None
             sleep_nanos: int = 0
             outcome = AttemptOutcome(attempt, False, False, False, None, elapsed_nanos, sleep_nanos, retryable_error)
             await _await_result(fn_exit(outcome))  # e.g. count retryable failures of fn
@@ -510,7 +514,6 @@ async def call_with_retries_async(
                     await sleep(sleep_nanos, attempt)
                     idle_nanos += sleep_nanos
                     if not is_terminated(attempt):
-                        del outcome  # help gc
                         attempt_number += 1
                         continue  # continue retry loop with next attempt
                 else:
@@ -536,6 +539,8 @@ async def call_with_retries_async(
                 await _await_result(fn_exit(outcome))
                 await _await_result(after_attempt(outcome))
             return result
+        finally:
+            del outcome, giveup_reason  # help gc
 
 
 async def _await_result(result: _T | Awaitable[_T]) -> _T:
