@@ -1096,8 +1096,8 @@ class TestCallWithRetries(unittest.TestCase):
             call_with_retries(
                 fn,
                 policy=retry_policy,
-                backoff=lambda ctx: (0, ctx.curr_max_delay_nanos),
                 before_attempt=before_attempt,
+                backoff=lambda ctx: (0, ctx.curr_max_delay_nanos),
                 log=None,
             ),
         )
@@ -1405,9 +1405,9 @@ class TestCallWithRetries(unittest.TestCase):
         template: RetryTemplate[None] = RetryTemplate(
             fn=fn,
             policy=RetryPolicy(max_attempts=2, timing=RetryTiming(sleep=sleep)),
+            on_fn_exit=FnExitObserver(callback=exits.append),
             backoff=backoff,
             after_attempt=after_attempt,
-            on_fn_exit=FnExitObserver(callback=exits.append),
         )
         with self.assertRaises(KeyboardInterrupt):
             template()
@@ -1503,8 +1503,8 @@ class TestCallWithRetries(unittest.TestCase):
         actual = call_with_retries(
             fn,
             policy=retry_policy,
-            backoff=lambda ctx: (0, ctx.curr_max_delay_nanos),
             on_fn_exit=FnExitObserver(callback=exits.append),
+            backoff=lambda ctx: (0, ctx.curr_max_delay_nanos),
             after_attempt=after_attempt,
             on_exhaustion=lambda _outcome: "exhausted",
             log=None,
