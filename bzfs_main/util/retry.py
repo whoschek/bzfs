@@ -22,7 +22,7 @@ Purpose:
   the risk of retrying non-idempotent operations.
 - Provide a thread-safe, fast implementation; avoid shared RNG contention.
 - Provide both sync and async API, both with the same semantics, except the async API awaits ``fn``, awaitable
-  ``before_attempt`` / ``after_attempt`` / ``on_retryable_error`` / ``on_exhaustion``  / ``giveup`` results, and non-blocking
+  ``before_attempt`` / ``after_attempt`` / ``on_fn_exit.callback`` / ``on_exhaustion`` / ``giveup`` results, and non-blocking
   sleep.
 - Avoid unnecessary complexity and add zero dependencies beyond the Python standard library. Everything you need is in this
   single Python file.
@@ -58,8 +58,8 @@ Observability:
 --------------
 - Supply an ``after_attempt(AttemptOutcome)`` callback to collect per-attempt metrics such as success flag,
   exhausted/terminated state, attempt number, total elapsed duration (in nanoseconds), sleep duration (in nanoseconds), etc.
-- ``AttemptOutcome.result`` is either the successful result or the most recent ``RetryableError``, enabling integration with
-  metrics and tracing systems without coupling the retry loop to any specific backend.
+- ``AttemptOutcome.result`` holds the returned value or original exception, enabling integration with metrics and tracing
+  systems without coupling the retry loop to any specific backend.
 - Supply an ``after_attempt(AttemptOutcome)`` callback to customize logging 100%, if necessary.
 - Use the ``multi_after_attempt()`` helper to invoke more than one callback handler in ``after_attempt(AttemptOutcome)``.
 
@@ -68,7 +68,6 @@ Expert Configuration:
 - Supply a ``backoff(BackoffContext)`` callback to plug in a custom backoff algorithm (e.g., decorrelated-jitter or
   retry-after HTTP 429). The default is full-jitter exponential backoff with cap (aka industry standard).
 - Supply a ``before_attempt(Attempt)`` callback for optional rate limiting or other forms of internal backpressure.
-- Supply a ``on_retryable_error(AttemptOutcome)`` callback, e.g. to count failures (RetryableError) caught by the retry loop.
 - Use a fresh Python closure per call_with_retries() invocation to carry domain-specific state between attempts, e.g., when
   switching endpoints or resuming from an offset.
 - Use ``[Async]RetryTemplate`` as a bag-of-knobs configuration template for functions that shall be retried in similar ways.
@@ -80,7 +79,9 @@ Expert Configuration:
   raises ``RetryExhaustedError`` (wrapping the last ``RetryableError``) on exhaustion, so callers now catch
   ``RetryExhaustedError`` and can inspect the last underlying exception via ``err.outcome``, ``err.__cause__``, and even
   ``err.__cause__.__cause__`` when present.
-- Set ``RetryPolicy.timing`` to customize reading the current monotonic time, sleeping and optional async termination.
+- Set ``RetryPolicy.timing`` to customize reading the current monotonic time, sleeping, RNGs, and optional async termination.
+- Supply ``on_fn_exit=FnExitObserver(callback, exceptions)`` to observe ``fn`` function exits, e.g. to count retryable
+  failures before retry decisions or to count permanent or unexpected exceptions before they propagate.
 - The callback API is powerful enough to easily plug in advanced retry algorithms such as:
     - Google SRE Client-Side Adaptive Throttling - https://sre.google/sre-book/handling-overload/
     - gRPC retry throttling - https://grpc.io/docs/guides/retry/
@@ -256,10 +257,6 @@ def after_attempt_log_failure(outcome: AttemptOutcome) -> None:
             )
 
 
-def noop(outcome: AttemptOutcome) -> None:
-    """Default implementation of ``on_retryable_error`` callback for call_with_retries(); does nothing; thread-safe."""
-
-
 def on_exhaustion_raise(outcome: AttemptOutcome) -> NoReturn:
     """Default implementation of ``on_exhaustion`` callback for call_with_retries(); always raises; thread-safe."""
     assert outcome.is_exhausted
@@ -291,6 +288,36 @@ def on_exhaustion_raise(outcome: AttemptOutcome) -> NoReturn:
 
 
 #############################################################################
+_R_co = TypeVar("_R_co", covariant=True)
+
+
+@dataclass(frozen=True, **_KW_ONLY)
+@final
+class FnExitObserver(Generic[_R_co]):
+    """Expert use: Directs call_with_retries() to immediately call ``self.callback(outcome)`` whenever ``fn`` returns
+    normally, raises ``RetryableError``, or raises an exception matching ``exceptions``. For example, use this to count
+    retryable failures or to count permanent or unexpected exceptions before they propagate.
+    Note: Only raising ``RetryableError`` can trigger a retry, regardless of the ``FnExitObserver``.
+    """
+
+    callback: Callable[[AttemptOutcome], _R_co]
+    """This callback runs before any retry decision and before calls to ``after_attempt()`` or ``on_exhaustion()``.
+    The outcome has ``sleep_nanos=0``, ``is_exhausted=False``, ``is_terminated=False``, and ``giveup_reason=None``.
+    Any exception raised by ``callback`` propagates immediately without any retry and can mask the original exception."""
+
+    exceptions: tuple[type[BaseException], ...] = (Exception,)
+    """Additional exceptions to observe, e.g. permanent or unexpected exceptions.
+    Use ``exceptions=()`` to make ``callback`` observe only normal returns and ``RetryableError``."""
+
+
+def _noop(outcome: AttemptOutcome) -> None:
+    """Default implementation of ``on_fn_exit.callback`` for call_with_retries(); does nothing; thread-safe."""
+
+
+_NO_FN_EXITOBSERVER: Final[FnExitObserver[None]] = FnExitObserver(callback=_noop, exceptions=())  # does nothing
+
+
+#############################################################################
 _T = TypeVar("_T")
 
 
@@ -301,8 +328,8 @@ def call_with_retries(
     backoff: BackoffStrategy = full_jitter_backoff_strategy,  # computes delay time before next retry attempt, after failure
     giveup: Callable[[AttemptOutcome], object | None] = no_giveup,  # stop retrying based on domain-specific logic, e.g. time
     before_attempt: Callable[[Attempt], int] = before_attempt_noop,  # e.g. wait from rate limiting or internal backpressure
+    on_fn_exit: FnExitObserver[None] = _NO_FN_EXITOBSERVER,  # observe actual fn exit (return or exception)
     after_attempt: Callable[[AttemptOutcome], None] = after_attempt_log_failure,  # e.g. record metrics and/or custom logging
-    on_retryable_error: Callable[[AttemptOutcome], None] = noop,  # e.g. count failures (RetryableError) caught by retry loop
     on_exhaustion: Callable[[AttemptOutcome], _T] = on_exhaustion_raise,  # raise error or return fallback value
     log: logging.Logger | None = None,  # set this to ``None`` to disable logging
     call_context: object = None,  # optional info passed into Attempt object and thus to all callbacks; e.g. a operation name
@@ -334,6 +361,7 @@ def call_with_retries(
         attempt: Attempt = Attempt(
             attempt_number, call_start_nanos, before_attempt_nanos, before_attempt_nanos, idle_nanos, policy, log, ctx
         )
+        fn_exit: Callable[[AttemptOutcome], None] = _noop  # don't report an fn exit if fn() didn't run
         try:
             if before_attempt is not before_attempt_noop:
                 before_attempt_sleep_nanos: int = before_attempt(attempt)
@@ -346,6 +374,7 @@ def call_with_retries(
                     attempt_number, call_start_nanos, before_attempt_nanos, attempt_start_nanos, idle_nanos, policy, log, ctx
                 )
             timing.on_before_attempt(attempt)
+            fn_exit = on_fn_exit.callback
             result: _T = fn(attempt)  # Call the target function and supply retry attempt number and other metadata
         except RetryableError as retryable_error:
             elapsed_nanos: int = monotonic_ns() - call_start_nanos
@@ -353,7 +382,7 @@ def call_with_retries(
             giveup_reason: object | None = None
             sleep_nanos: int = 0
             outcome = AttemptOutcome(attempt, False, False, False, None, elapsed_nanos, sleep_nanos, retryable_error)
-            on_retryable_error(outcome)  # e.g. count failures (RetryableError) caught by retry loop
+            fn_exit(outcome)  # e.g. count retryable failures of fn
             if attempt_number < policy.max_attempts and elapsed_nanos < policy.timeout_nanos:
                 if policy.max_delay_nanos == 0 and backoff is full_jitter_backoff_strategy:
                     pass  # perf: e.g. spin-before-block
@@ -361,7 +390,7 @@ def call_with_retries(
                     pass  # retry once immediately without backoff
                 else:  # jitter: default backoff strategy picks random sleep_nanos in [min_delay_nanos, curr_max_delay_nanos]
                     rng = timing.rng() if rng is None else rng
-                    sleep_nanos, curr_max_delay_nanos = backoff(  # compute delay before next retry attempt, after failure
+                    sleep_nanos, curr_max_delay_nanos = backoff(  # compute delay before next retry attempt
                         BackoffContext(attempt, curr_max_delay_nanos, rng, elapsed_nanos, retryable_error)
                     )
                     assert sleep_nanos >= 0 and curr_max_delay_nanos >= 0, (sleep_nanos, curr_max_delay_nanos)
@@ -383,10 +412,17 @@ def call_with_retries(
             )
             after_attempt(outcome)
             return on_exhaustion(outcome)  # raise error or return fallback value
+        except on_fn_exit.exceptions as exception:
+            if fn_exit is not _noop:
+                elapsed_nanos = monotonic_ns() - call_start_nanos
+                # e.g. count permanent or unexpected exceptions before they propagate
+                fn_exit(AttemptOutcome(attempt, False, False, False, None, elapsed_nanos, 0, exception))
+            raise
         else:  # success
-            if after_attempt is not after_attempt_log_failure:
+            if fn_exit is not _noop or after_attempt is not after_attempt_log_failure:
                 elapsed_nanos = monotonic_ns() - call_start_nanos
                 outcome = AttemptOutcome(attempt, True, False, False, None, elapsed_nanos, 0, result)
+                fn_exit(outcome)
                 after_attempt(outcome)
             return result
 
@@ -398,14 +434,14 @@ async def call_with_retries_async(
     backoff: BackoffStrategy = full_jitter_backoff_strategy,  # computes delay time before next retry attempt, after failure
     giveup: Callable[[AttemptOutcome], object | Awaitable[object]] = no_giveup,  # custom stop condition, e.g. a time limit
     before_attempt: Callable[[Attempt], int | Awaitable[int]] = before_attempt_noop,  # e.g. rate limiting/backpressure
+    on_fn_exit: FnExitObserver[Awaitable[None] | None] = _NO_FN_EXITOBSERVER,  # observe actual fn exit (return or exception)
     after_attempt: Callable[[AttemptOutcome], Awaitable[None] | None] = after_attempt_log_failure,  # e.g. metrics/logging
-    on_retryable_error: Callable[[AttemptOutcome], Awaitable[None] | None] = noop,  # e.g. count RetryableError failures
     on_exhaustion: Callable[[AttemptOutcome], _T | Awaitable[_T]] = on_exhaustion_raise,  # raise error or return fallback
     log: logging.Logger | None = None,  # set this to ``None`` to disable logging
     call_context: object = None,  # optional info passed into Attempt object and thus to all callbacks; e.g. a operation name
 ) -> _T:
     """Async version of call_with_retries() with the same semantics except it awaits ``fn``, awaitable ``before_attempt`` /
-    ``after_attempt`` / ``on_retryable_error`` / ``on_exhaustion`` / ``giveup`` results and non-blocking sleep. Note that
+    ``after_attempt`` / ``on_fn_exit.callback`` / ``on_exhaustion`` / ``giveup`` results and non-blocking sleep. Note that
     ``backoff`` and ``RetryTiming.is_terminated`` are not async as they are intentionally fast **synchronous** decisions;
     they must not block."""
     rng: random.Random | None = None
@@ -422,6 +458,7 @@ async def call_with_retries_async(
         attempt: Attempt = Attempt(
             attempt_number, call_start_nanos, before_attempt_nanos, before_attempt_nanos, idle_nanos, policy, log, ctx
         )
+        fn_exit: Callable[[AttemptOutcome], Awaitable[None] | None] = _noop  # don't report an fn exit if fn() didn't run
         try:
             if before_attempt is not before_attempt_noop:
                 before_attempt_sleep_nanos: int = await _await_result(before_attempt(attempt))
@@ -434,6 +471,7 @@ async def call_with_retries_async(
                     attempt_number, call_start_nanos, before_attempt_nanos, attempt_start_nanos, idle_nanos, policy, log, ctx
                 )
             timing.on_before_attempt(attempt)
+            fn_exit = on_fn_exit.callback
             result: _T = await fn(attempt)  # Call the target function and supply retry attempt number and other metadata
         except RetryableError as retryable_error:
             elapsed_nanos: int = monotonic_ns() - call_start_nanos
@@ -441,7 +479,7 @@ async def call_with_retries_async(
             giveup_reason: object | None = None
             sleep_nanos: int = 0
             outcome = AttemptOutcome(attempt, False, False, False, None, elapsed_nanos, sleep_nanos, retryable_error)
-            await _await_result(on_retryable_error(outcome))  # e.g. count RetryableError failures
+            await _await_result(fn_exit(outcome))  # e.g. count retryable failures of fn
             if attempt_number < policy.max_attempts and elapsed_nanos < policy.timeout_nanos:
                 if policy.max_delay_nanos == 0 and backoff is full_jitter_backoff_strategy:
                     pass  # perf: e.g. spin-before-block
@@ -449,7 +487,7 @@ async def call_with_retries_async(
                     pass  # retry once immediately without backoff
                 else:  # jitter: default backoff strategy picks random sleep_nanos in [min_delay_nanos, curr_max_delay_nanos]
                     rng = timing.rng() if rng is None else rng
-                    sleep_nanos, curr_max_delay_nanos = backoff(  # compute delay before next retry attempt, after failure
+                    sleep_nanos, curr_max_delay_nanos = backoff(  # compute delay before next retry attempt
                         BackoffContext(attempt, curr_max_delay_nanos, rng, elapsed_nanos, retryable_error)
                     )
                     assert sleep_nanos >= 0 and curr_max_delay_nanos >= 0, (sleep_nanos, curr_max_delay_nanos)
@@ -471,10 +509,17 @@ async def call_with_retries_async(
             )
             await _await_result(after_attempt(outcome))
             return await _await_result(on_exhaustion(outcome))  # raise error or return fallback value
+        except on_fn_exit.exceptions as exception:
+            if fn_exit is not _noop:
+                elapsed_nanos = monotonic_ns() - call_start_nanos
+                # e.g. count permanent or unexpected exceptions before they propagate
+                await _await_result(fn_exit(AttemptOutcome(attempt, False, False, False, None, elapsed_nanos, 0, exception)))
+            raise
         else:  # success
-            if after_attempt is not after_attempt_log_failure:
+            if fn_exit is not _noop or after_attempt is not after_attempt_log_failure:
                 elapsed_nanos = monotonic_ns() - call_start_nanos
                 outcome = AttemptOutcome(attempt, True, False, False, None, elapsed_nanos, 0, result)
+                await _await_result(fn_exit(outcome))
                 await _await_result(after_attempt(outcome))
             return result
 
@@ -598,7 +643,7 @@ class RetryableError(Exception):
         self,
         *exc_args: object,  # optional args passed into super().__init__()
         display_msg: object = None,  # for logging
-        retry_immediately_once: bool = False,  # retry once immediately without backoff?
+        retry_immediately_once: bool = False,  # retry once immediately without backoff, e.g. failure cause has been repaired
         category: object = None,  # optional classification e.g. "CONCURRENCY", "SERVER_ISSUE", "THROTTLING", "TRANSIENT" ...
         attachment: object = None,  # optional domain specific info
     ) -> None:
@@ -690,7 +735,7 @@ class AttemptOutcome(NamedTuple):
     """Attempt metadata passed into fn(attempt)."""
 
     is_success: bool
-    """False if fn(attempt) raised a RetryableError; True otherwise."""
+    """True if fn(attempt) returned normally. False otherwise."""
 
     is_exhausted: bool
     """True if the loop is giving up retrying (possibly even due to is_terminated); False otherwise."""
@@ -708,7 +753,7 @@ class AttemptOutcome(NamedTuple):
     """Duration of current sleep period."""
 
     result: RetryableError | object
-    """Result of fn(attempt); a RetryableError on retryable failure, or some other object on success."""
+    """The value returned by fn(attempt), a raised RetryableError, or another raised exception (on_fn_exit only)."""
 
     def attempt_elapsed_nanos(self) -> int:
         """Returns duration between the start of this fn() attempt and the end of this fn() attempt."""
@@ -1110,7 +1155,7 @@ class RetryTemplate(Generic[_T]):
     giveup: Callable[[AttemptOutcome], object | None] = no_giveup  # stop retrying based on domain-specific logic, e.g. time
     before_attempt: Callable[[Attempt], int] = before_attempt_noop  # e.g. wait due to rate limiting or internal backpressure
     after_attempt: Callable[[AttemptOutcome], None] = after_attempt_log_failure  # e.g. record metrics and/or custom logging
-    on_retryable_error: Callable[[AttemptOutcome], None] = noop  # e.g. count failures (RetryableError) caught by retry loop
+    on_fn_exit: FnExitObserver[None] = _NO_FN_EXITOBSERVER  # observe actual fn exit (return or exception)
     on_exhaustion: Callable[[AttemptOutcome], _T] = on_exhaustion_raise  # raise error or return fallback value
     log: logging.Logger | None = None  # set this to ``None`` to disable logging
     call_context: object = dataclasses.field(default=None, repr=False, compare=False)  # passed to all callbacks via Attempt
@@ -1133,8 +1178,8 @@ class RetryTemplate(Generic[_T]):
             backoff=self.backoff,
             giveup=self.giveup,
             before_attempt=self.before_attempt,
+            on_fn_exit=self.on_fn_exit,
             after_attempt=self.after_attempt,
-            on_retryable_error=self.on_retryable_error,
             on_exhaustion=self.on_exhaustion,
             log=self.log,
             call_context=self.call_context,
@@ -1148,8 +1193,8 @@ class RetryTemplate(Generic[_T]):
         backoff: BackoffStrategy | None = None,
         giveup: Callable[[AttemptOutcome], object | None] | None = None,
         before_attempt: Callable[[Attempt], int] | None = None,
+        on_fn_exit: FnExitObserver[None] | None = None,
         after_attempt: Callable[[AttemptOutcome], None] | None = None,
-        on_retryable_error: Callable[[AttemptOutcome], None] | None = None,
         on_exhaustion: Callable[[AttemptOutcome], _R] | None = None,
         log: logging.Logger | None = None,  # pass NO_LOGGER to override template logger and disable logging for this call
         call_context: object = None,  # pass NO_CALL_CONTEXT to override template context and disable context for this call
@@ -1165,8 +1210,8 @@ class RetryTemplate(Generic[_T]):
             backoff=self.backoff if backoff is None else backoff,
             giveup=self.giveup if giveup is None else giveup,
             before_attempt=self.before_attempt if before_attempt is None else before_attempt,
+            on_fn_exit=self.on_fn_exit if on_fn_exit is None else on_fn_exit,
             after_attempt=self.after_attempt if after_attempt is None else after_attempt,
-            on_retryable_error=self.on_retryable_error if on_retryable_error is None else on_retryable_error,
             on_exhaustion=(
                 cast(Callable[[AttemptOutcome], _R], self.on_exhaustion) if on_exhaustion is None else on_exhaustion
             ),
@@ -1196,7 +1241,7 @@ class RetryTemplate(Generic[_T]):
 @final
 class AsyncRetryTemplate(Generic[_T]):
     """Async version of ``RetryTemplate`` with the same semantics except it awaits ``fn``, awaitable ``before_attempt`` /
-    ``after_attempt`` / ``on_retryable_error`` / ``on_exhaustion`` / ``giveup`` results and non-blocking sleep. Note that
+    ``after_attempt`` / ``on_fn_exit.callback`` / ``on_exhaustion`` / ``giveup`` results and non-blocking sleep. Note that
     ``backoff`` and ``RetryTiming.is_terminated`` are not async as they are intentionally fast **synchronous** decisions;
     they must not block."""
 
@@ -1206,7 +1251,7 @@ class AsyncRetryTemplate(Generic[_T]):
     giveup: Callable[[AttemptOutcome], object | Awaitable[object]] = no_giveup  # custom stop condition, e.g. a time limit
     before_attempt: Callable[[Attempt], int | Awaitable[int]] = before_attempt_noop  # e.g. rate limiting/backpressure
     after_attempt: Callable[[AttemptOutcome], Awaitable[None] | None] = after_attempt_log_failure  # e.g. metrics/logging
-    on_retryable_error: Callable[[AttemptOutcome], Awaitable[None] | None] = noop  # e.g. count RetryableError failures
+    on_fn_exit: FnExitObserver[Awaitable[None] | None] = _NO_FN_EXITOBSERVER  # observe actual fn exit (return or exception)
     on_exhaustion: Callable[[AttemptOutcome], _T | Awaitable[_T]] = on_exhaustion_raise  # raise or return fallback value
     log: logging.Logger | None = None  # set this to ``None`` to disable logging
     call_context: object = dataclasses.field(default=None, repr=False, compare=False)  # passed to all callbacks via Attempt
@@ -1229,8 +1274,8 @@ class AsyncRetryTemplate(Generic[_T]):
             backoff=self.backoff,
             giveup=self.giveup,
             before_attempt=self.before_attempt,
+            on_fn_exit=self.on_fn_exit,
             after_attempt=self.after_attempt,
-            on_retryable_error=self.on_retryable_error,
             on_exhaustion=self.on_exhaustion,
             log=self.log,
             call_context=self.call_context,
@@ -1244,8 +1289,8 @@ class AsyncRetryTemplate(Generic[_T]):
         backoff: BackoffStrategy | None = None,
         giveup: Callable[[AttemptOutcome], object | Awaitable[object]] | None = None,
         before_attempt: Callable[[Attempt], int | Awaitable[int]] | None = None,
+        on_fn_exit: FnExitObserver[Awaitable[None] | None] | None = None,
         after_attempt: Callable[[AttemptOutcome], Awaitable[None] | None] | None = None,
-        on_retryable_error: Callable[[AttemptOutcome], Awaitable[None] | None] | None = None,
         on_exhaustion: Callable[[AttemptOutcome], _R | Awaitable[_R]] | None = None,
         log: logging.Logger | None = None,  # pass NO_LOGGER to override template logger and disable logging for this call
         call_context: object = None,  # pass NO_CALL_CONTEXT to override template context and disable context for this call
@@ -1261,8 +1306,8 @@ class AsyncRetryTemplate(Generic[_T]):
             backoff=self.backoff if backoff is None else backoff,
             giveup=self.giveup if giveup is None else giveup,
             before_attempt=self.before_attempt if before_attempt is None else before_attempt,
+            on_fn_exit=self.on_fn_exit if on_fn_exit is None else on_fn_exit,
             after_attempt=self.after_attempt if after_attempt is None else after_attempt,
-            on_retryable_error=self.on_retryable_error if on_retryable_error is None else on_retryable_error,
             on_exhaustion=(
                 cast(Callable[[AttemptOutcome], Union[_R, Awaitable[_R]]], self.on_exhaustion)
                 if on_exhaustion is None
