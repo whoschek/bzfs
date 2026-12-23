@@ -547,8 +547,8 @@ class TestAsyncCallWithRetries(unittest.IsolatedAsyncioTestCase):
             await call_with_retries_async(
                 fn,
                 policy=retry_policy,
-                backoff=lambda ctx: (0, ctx.curr_max_delay_nanos),
                 before_attempt=before_attempt,
+                backoff=lambda ctx: (0, ctx.curr_max_delay_nanos),
                 log=None,
             ),
         )
@@ -610,8 +610,8 @@ class TestAsyncCallWithRetries(unittest.IsolatedAsyncioTestCase):
             await call_with_retries_async(
                 fn,
                 policy=retry_policy,
-                backoff=lambda ctx: (0, ctx.curr_max_delay_nanos),
                 before_attempt=before_attempt,
+                backoff=lambda ctx: (0, ctx.curr_max_delay_nanos),
                 log=None,
             ),
         )
@@ -883,8 +883,8 @@ class TestAsyncCallWithRetries(unittest.IsolatedAsyncioTestCase):
         actual = await call_with_retries_async(
             fn,
             policy=retry_policy,
-            backoff=lambda ctx: (0, ctx.curr_max_delay_nanos),
             on_fn_exit=FnExitObserver(callback=exits.append),
+            backoff=lambda ctx: (0, ctx.curr_max_delay_nanos),
             after_attempt=after_attempt,
             on_exhaustion=lambda _outcome: "exhausted",
             log=None,
@@ -1071,9 +1071,9 @@ class TestAsyncCallWithRetries(unittest.IsolatedAsyncioTestCase):
         template: AsyncRetryTemplate[None] = AsyncRetryTemplate(
             fn=fn,
             policy=RetryPolicy(max_attempts=2, timing=RetryTiming(sleep_async=sleep)),
+            on_fn_exit=FnExitObserver(callback=observe),
             backoff=backoff,
             after_attempt=after_attempt,
-            on_fn_exit=FnExitObserver(callback=observe),
         )
         with self.assertRaises(asyncio.CancelledError):
             await template()

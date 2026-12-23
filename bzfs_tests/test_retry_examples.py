@@ -532,8 +532,8 @@ class RetryIntegrationExamples(unittest.TestCase):
         _result: str = call_with_retries(
             fn=unreliable_operation,
             policy=retry_policy,
-            backoff=retry_after_or_fallback_strategy(retry_after=retry_after),
             before_attempt=rate_limited(limiter, limit, "ssh", "host1.example.com"),
+            backoff=retry_after_or_fallback_strategy(retry_after=retry_after),
             log=log,
         )
 

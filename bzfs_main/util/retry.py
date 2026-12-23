@@ -334,10 +334,10 @@ def call_with_retries(
     fn: Callable[[Attempt], _T],  # typically a lambda; wraps work and raises RetryableError for fails that shall be retried
     policy: RetryPolicy,  # specifies how ``RetryableError`` shall be retried
     *,
-    backoff: BackoffStrategy = full_jitter_backoff_strategy,  # computes delay time before next retry attempt, after failure
-    giveup: Callable[[AttemptOutcome], object | None] = no_giveup,  # stop retrying based on domain-specific logic, e.g. time
     before_attempt: Callable[[Attempt], int] = before_attempt_noop,  # e.g. wait from rate limiting or internal backpressure
     on_fn_exit: FnExitObserver[None] = _NO_FN_EXITOBSERVER,  # observe actual fn exit (return or exception)
+    backoff: BackoffStrategy = full_jitter_backoff_strategy,  # computes delay time before next retry attempt, after failure
+    giveup: Callable[[AttemptOutcome], object | None] = no_giveup,  # stop retrying based on domain-specific logic, e.g. time
     after_attempt: Callable[[AttemptOutcome], None] = after_attempt_log_failure,  # e.g. record metrics and/or custom logging
     on_exhaustion: Callable[[AttemptOutcome], _T] = on_exhaustion_raise,  # raise error or return fallback value
     log: logging.Logger | None = None,  # set this to ``None`` to disable logging
@@ -445,10 +445,10 @@ async def call_with_retries_async(
     fn: Callable[[Attempt], Awaitable[_T]],  # wraps work and raises RetryableError for failures that shall be retried
     policy: RetryPolicy,  # specifies how ``RetryableError`` shall be retried
     *,
-    backoff: BackoffStrategy = full_jitter_backoff_strategy,  # computes delay time before next retry attempt, after failure
-    giveup: Callable[[AttemptOutcome], object | Awaitable[object]] = no_giveup,  # custom stop condition, e.g. a time limit
     before_attempt: Callable[[Attempt], int | Awaitable[int]] = before_attempt_noop,  # e.g. rate limiting/backpressure
     on_fn_exit: FnExitObserver[Awaitable[None] | None] = _NO_FN_EXITOBSERVER,  # observe actual fn exit (return or exception)
+    backoff: BackoffStrategy = full_jitter_backoff_strategy,  # computes delay time before next retry attempt, after failure
+    giveup: Callable[[AttemptOutcome], object | Awaitable[object]] = no_giveup,  # custom stop condition, e.g. a time limit
     after_attempt: Callable[[AttemptOutcome], Awaitable[None] | None] = after_attempt_log_failure,  # e.g. metrics/logging
     on_exhaustion: Callable[[AttemptOutcome], _T | Awaitable[_T]] = on_exhaustion_raise,  # raise error or return fallback
     log: logging.Logger | None = None,  # set this to ``None`` to disable logging
@@ -1178,11 +1178,11 @@ class RetryTemplate(Generic[_T]):
 
     fn: Callable[[Attempt], _T] = _fn_not_implemented  # set this to make the RetryTemplate object itself callable
     policy: RetryPolicy = RetryPolicy()  # specifies how ``RetryableError`` shall be retried
+    before_attempt: Callable[[Attempt], int] = before_attempt_noop  # e.g. wait due to rate limiting or internal backpressure
+    on_fn_exit: FnExitObserver[None] = _NO_FN_EXITOBSERVER  # observe actual fn exit (return or exception)
     backoff: BackoffStrategy = full_jitter_backoff_strategy  # computes delay time before next retry attempt, after failure
     giveup: Callable[[AttemptOutcome], object | None] = no_giveup  # stop retrying based on domain-specific logic, e.g. time
-    before_attempt: Callable[[Attempt], int] = before_attempt_noop  # e.g. wait due to rate limiting or internal backpressure
     after_attempt: Callable[[AttemptOutcome], None] = after_attempt_log_failure  # e.g. record metrics and/or custom logging
-    on_fn_exit: FnExitObserver[None] = _NO_FN_EXITOBSERVER  # observe actual fn exit (return or exception)
     on_exhaustion: Callable[[AttemptOutcome], _T] = on_exhaustion_raise  # raise error or return fallback value
     log: logging.Logger | None = None  # set this to ``None`` to disable logging
     call_context: object = dataclasses.field(default=None, repr=False, compare=False)  # passed to all callbacks via Attempt
@@ -1202,10 +1202,10 @@ class RetryTemplate(Generic[_T]):
         return call_with_retries(
             fn=self.fn,
             policy=self.policy,
-            backoff=self.backoff,
-            giveup=self.giveup,
             before_attempt=self.before_attempt,
             on_fn_exit=self.on_fn_exit,
+            backoff=self.backoff,
+            giveup=self.giveup,
             after_attempt=self.after_attempt,
             on_exhaustion=self.on_exhaustion,
             log=self.log,
@@ -1217,10 +1217,10 @@ class RetryTemplate(Generic[_T]):
         fn: Callable[[Attempt], _R],
         policy: RetryPolicy | None = None,
         *,
-        backoff: BackoffStrategy | None = None,
-        giveup: Callable[[AttemptOutcome], object | None] | None = None,
         before_attempt: Callable[[Attempt], int] | None = None,
         on_fn_exit: FnExitObserver[None] | None = None,
+        backoff: BackoffStrategy | None = None,
+        giveup: Callable[[AttemptOutcome], object | None] | None = None,
         after_attempt: Callable[[AttemptOutcome], None] | None = None,
         on_exhaustion: Callable[[AttemptOutcome], _R] | None = None,
         log: logging.Logger | None = None,  # pass NO_LOGGER to override template logger and disable logging for this call
@@ -1234,10 +1234,10 @@ class RetryTemplate(Generic[_T]):
         return call_with_retries(
             fn=fn,
             policy=self.policy if policy is None else policy,
-            backoff=self.backoff if backoff is None else backoff,
-            giveup=self.giveup if giveup is None else giveup,
             before_attempt=self.before_attempt if before_attempt is None else before_attempt,
             on_fn_exit=self.on_fn_exit if on_fn_exit is None else on_fn_exit,
+            backoff=self.backoff if backoff is None else backoff,
+            giveup=self.giveup if giveup is None else giveup,
             after_attempt=self.after_attempt if after_attempt is None else after_attempt,
             on_exhaustion=(
                 cast(Callable[[AttemptOutcome], _R], self.on_exhaustion) if on_exhaustion is None else on_exhaustion
@@ -1274,11 +1274,11 @@ class AsyncRetryTemplate(Generic[_T]):
 
     fn: Callable[[Attempt], Awaitable[_T]] = _fn_not_implemented  # set this to make the RetryTemplate object itself callable
     policy: RetryPolicy = RetryPolicy()  # specifies how ``RetryableError`` shall be retried
+    before_attempt: Callable[[Attempt], int | Awaitable[int]] = before_attempt_noop  # e.g. rate limiting/backpressure
+    on_fn_exit: FnExitObserver[Awaitable[None] | None] = _NO_FN_EXITOBSERVER  # observe actual fn exit (return or exception)
     backoff: BackoffStrategy = full_jitter_backoff_strategy  # computes delay time before next retry attempt, after failure
     giveup: Callable[[AttemptOutcome], object | Awaitable[object]] = no_giveup  # custom stop condition, e.g. a time limit
-    before_attempt: Callable[[Attempt], int | Awaitable[int]] = before_attempt_noop  # e.g. rate limiting/backpressure
     after_attempt: Callable[[AttemptOutcome], Awaitable[None] | None] = after_attempt_log_failure  # e.g. metrics/logging
-    on_fn_exit: FnExitObserver[Awaitable[None] | None] = _NO_FN_EXITOBSERVER  # observe actual fn exit (return or exception)
     on_exhaustion: Callable[[AttemptOutcome], _T | Awaitable[_T]] = on_exhaustion_raise  # raise or return fallback value
     log: logging.Logger | None = None  # set this to ``None`` to disable logging
     call_context: object = dataclasses.field(default=None, repr=False, compare=False)  # passed to all callbacks via Attempt
@@ -1298,10 +1298,10 @@ class AsyncRetryTemplate(Generic[_T]):
         return await call_with_retries_async(
             fn=self.fn,
             policy=self.policy,
-            backoff=self.backoff,
-            giveup=self.giveup,
             before_attempt=self.before_attempt,
             on_fn_exit=self.on_fn_exit,
+            backoff=self.backoff,
+            giveup=self.giveup,
             after_attempt=self.after_attempt,
             on_exhaustion=self.on_exhaustion,
             log=self.log,
@@ -1313,10 +1313,10 @@ class AsyncRetryTemplate(Generic[_T]):
         fn: Callable[[Attempt], Awaitable[_R]],
         policy: RetryPolicy | None = None,
         *,
-        backoff: BackoffStrategy | None = None,
-        giveup: Callable[[AttemptOutcome], object | Awaitable[object]] | None = None,
         before_attempt: Callable[[Attempt], int | Awaitable[int]] | None = None,
         on_fn_exit: FnExitObserver[Awaitable[None] | None] | None = None,
+        backoff: BackoffStrategy | None = None,
+        giveup: Callable[[AttemptOutcome], object | Awaitable[object]] | None = None,
         after_attempt: Callable[[AttemptOutcome], Awaitable[None] | None] | None = None,
         on_exhaustion: Callable[[AttemptOutcome], _R | Awaitable[_R]] | None = None,
         log: logging.Logger | None = None,  # pass NO_LOGGER to override template logger and disable logging for this call
@@ -1330,10 +1330,10 @@ class AsyncRetryTemplate(Generic[_T]):
         return await call_with_retries_async(
             fn=fn,
             policy=self.policy if policy is None else policy,
-            backoff=self.backoff if backoff is None else backoff,
-            giveup=self.giveup if giveup is None else giveup,
             before_attempt=self.before_attempt if before_attempt is None else before_attempt,
             on_fn_exit=self.on_fn_exit if on_fn_exit is None else on_fn_exit,
+            backoff=self.backoff if backoff is None else backoff,
+            giveup=self.giveup if giveup is None else giveup,
             after_attempt=self.after_attempt if after_attempt is None else after_attempt,
             on_exhaustion=(
                 cast(Callable[[AttemptOutcome], Union[_R, Awaitable[_R]]], self.on_exhaustion)
