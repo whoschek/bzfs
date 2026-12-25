@@ -60,7 +60,7 @@ Distribution = "https://pypi.org/project/bzfs"
 dev = [  # for development only
   "pre-commit==4.7.0 ; python_version >= '3.11'",  # see https://github.com/pre-commit/pre-commit
   "pre-commit-hooks==6.0.0 ; python_version >= '3.11'",  # see https://github.com/pre-commit/pre-commit-hooks
-  "ruff==0.17.7",                                  # see https://github.com/astral-sh/ruff
+  "ruff==0.17.8",                                  # see https://github.com/astral-sh/ruff
   "coverage==7.18.0 ; python_version >= '3.11'",   # see https://github.com/nedbat/coveragepy
   "coverage==7.16.2 ; python_version == '3.10'",   # see https://github.com/nedbat/coveragepy
   "coverage==7.10.7 ; python_version < '3.10'",    # see https://github.com/nedbat/coveragepy
