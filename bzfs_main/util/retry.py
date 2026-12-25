@@ -90,8 +90,14 @@ Expert Configuration:
     - AWS SDK adaptive retry mode - https://docs.aws.amazon.com/sdkref/latest/guide/feature-retry-behavior.html
     - Circuit breakers - https://martinfowler.com/bliki/CircuitBreaker.html (e.g. via `pybreaker` third-party library)
     - Rate limiting with Fixed Window, Moving Window, and Sliding Windows (e.g. via `limits` third-party library)
-    - Various example backoff strategies such as decorrelated-jitter or retry-after HTTP 429 "Too Many Requests" responses,
-      etc can be found in test_retry_examples.py.
+- See ``bzfs_tests/test_retry*.py`` for examples and benchmarks.
+    - ``test_retry_examples.py``:
+      - Shows various example backoff strategies such as decorrelated-jitter or retry-after HTTP 429 "Too Many Requests".
+      - Demonstrates how to classify exceptions and how to select a delay based on error category.
+      - See ``TestWrap`` for conditional callbacks and failure isolation with ``Wrap`` and ``AsyncWrap`` for callbacks like
+        ``giveup`` and ``after_attempt``.
+      - See ``RetryIntegrationExamples`` for circuit breakers, rate limiting and Prometheus metrics.
+    - ``test_retry_benchmark.py``: measures the cost of first-attempt success, retries and exhaustion without sleeping.
 
 Example Usage:
 --------------
@@ -554,7 +560,11 @@ async def _await_result(result: _T | Awaitable[_T]) -> _T:
 
 def multi_after_attempt(handlers: Iterable[Callable[[AttemptOutcome], None]]) -> Callable[[AttemptOutcome], None]:
     """Composes independent ``after_attempt`` handlers into one ``call_with_retries(after_attempt=...)`` callback that
-    invokes each handler in order; thread-safe."""
+    invokes each handler in order; thread-safe.
+
+    An exception causes the remaining handlers to be skipped. See
+    ``TestWrap`` in ``test_retry_examples.py`` for an example of isolating failures in individual handlers.
+    """
     handlers = tuple(handlers)
     if len(handlers) == 1:
         return handlers[0]  # perf
@@ -856,9 +866,9 @@ class BackoffContext(NamedTuple):
 
 
 BackoffStrategy = Callable[[BackoffContext], tuple[int, int]]  # typealias; returns sleep_nanos:int, curr_max_delay_nanos:int
-"""Strategy that implements a backoff algorithm that reduces server load while minimizing retry latency; default is full
-jitter; various other example backoff strategies such as decorrelated-jitter or retry-after HTTP 429 "Too Many Requests"
-responses, etc can be found in test_retry_examples.py."""
+"""A backoff strategy reduces server load while minimizing retry latency. The default uses full jitter.
+``test_retry_examples.py`` shows various example backoff strategies such as decorrelated-jitter or retry-after HTTP 429
+"Too Many Requests", and demonstrates how to classify exceptions and how to select a delay based on error category."""
 
 
 #############################################################################
@@ -924,10 +934,10 @@ class RetryTiming:
     should complete quickly without any blocking or sleeping."""
 
     sleep: Callable[[int, Attempt], None] = _default_timing_sleep
-    """Sleeps N nanoseconds between attempts; override to inject custom sleeping or for early wake-ups; thread-safe."""
+    """Sleeps N nanoseconds between attempts; override to inject custom sleeping/termination signal wake-ups; thread-safe."""
 
     sleep_async: Callable[[int, Attempt], Awaitable[None]] = _default_timing_sleep_asyncio
-    """Sleeps N nanoseconds between attempts; override to inject custom sleeping or for early wake-ups; thread-safe."""
+    """Sleeps N nanoseconds between attempts; override to inject custom sleeping/termination signal wake-ups; thread-safe."""
 
     on_before_attempt: Callable[[Attempt], None] = _default_timing_on_before_attempt
     """Typically (but not necessarily) raises an error if ``is_terminated()`` is True; otherwise fn() will still run; this
