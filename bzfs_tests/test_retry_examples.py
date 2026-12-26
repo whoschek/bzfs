@@ -567,7 +567,7 @@ class RetryIntegrationExamples(unittest.TestCase):
 
         call_outcomes_total = prometheus_client.Counter(
             "web_client_call_outcomes_total",
-            "Number of calls, labeled by outcome (success/exhausted/giveup/terminated).",
+            "Number of calls, labeled by final retry-loop outcome.",
             ["service", "method", "route", "outcome"],
             registry=registry,
         )
@@ -589,13 +589,13 @@ class RetryIntegrationExamples(unittest.TestCase):
 
         attempt_outcomes_total = prometheus_client.Counter(
             "web_client_attempt_outcomes_total",
-            "Number of attempts (fn(attempt) calls), labeled by outcome.",
+            "Number of attempt outcomes, including failed admissions.",
             ["service", "method", "route", "outcome"],
             registry=registry,
         )
         attempt_duration_seconds = prometheus_client.Histogram(
             "web_client_attempt_duration_seconds",
-            "Time spent in a single fn(attempt) attempt.",
+            "Attempt duration at each reported outcome.",
             ["service", "method", "route", "outcome"],
             buckets=(0.001, 0.0025, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0),
             registry=registry,
@@ -609,7 +609,7 @@ class RetryIntegrationExamples(unittest.TestCase):
         )
         retryable_errors_total = prometheus_client.Counter(
             "web_client_retryable_errors_total",
-            "Retryable failures by error type (keep low-cardinality).",
+            "Retryable failure notifications by error type (keep low-cardinality).",
             ["service", "method", "route", "error_type"],
             registry=registry,
         )
@@ -626,50 +626,35 @@ class RetryIntegrationExamples(unittest.TestCase):
             assert isinstance(context, RequestLabels)
             labels: dict[str, str] = {"service": context.service, "method": context.method, "route": context.route}
 
-            # Outcome labels:
-            # - per-attempt: success / retryable_error / exhausted / giveup / terminated
-            # - per-call (final only): success / exhausted / giveup / terminated
-            attempt_outcome_label: str
+            # An interrupted retry can report two outcomes for one attempt. Use on_fn_exit to count actual fn calls.
             if outcome.is_success:
-                attempt_outcome_label = "success"
-            elif outcome.is_exhausted:
-                if outcome.is_terminated:
-                    attempt_outcome_label = "terminated"
-                elif outcome.giveup_reason is not None:
-                    attempt_outcome_label = "giveup"
-                else:
-                    attempt_outcome_label = "exhausted"
+                outcome_label = "success"
+            elif not outcome.is_final:
+                outcome_label = "retryable_error"
+            elif not outcome.is_exhausted:
+                outcome_label = "permanent_error"
+            elif outcome.is_terminated:
+                outcome_label = "terminated"
+            elif outcome.giveup_reason is not None:
+                outcome_label = "giveup"
             else:
-                attempt_outcome_label = "retryable_error"
+                outcome_label = "exhausted"
 
-            attempt_outcomes_total.labels(**labels, outcome=attempt_outcome_label).inc()
-            attempt_duration_seconds.labels(**labels, outcome=attempt_outcome_label).observe(
+            attempt_outcomes_total.labels(**labels, outcome=outcome_label).inc()
+            attempt_duration_seconds.labels(**labels, outcome=outcome_label).observe(
                 outcome.attempt_elapsed_nanos() / 1_000_000_000
             )
             backoff_sleep_seconds.labels(**labels).observe(outcome.sleep_nanos / 1_000_000_000)
 
-            if not outcome.is_success:
-                assert isinstance(outcome.result, RetryableError)
-                retryable_error: RetryableError = outcome.result
-                cause: BaseException | None = retryable_error.__cause__
-                error_type: str = type(cause).__name__ if cause is not None else type(retryable_error).__name__
+            if not outcome.is_success and isinstance(outcome.result, RetryableError):
+                cause = outcome.result.__cause__
+                error_type = type(cause if cause is not None else outcome.result).__name__
                 retryable_errors_total.labels(**labels, error_type=error_type).inc()
 
-            if outcome.is_success or outcome.is_exhausted:
-                call_outcome_label: str
-                if outcome.is_success:
-                    call_outcome_label = "success"
-                elif outcome.is_terminated:
-                    call_outcome_label = "terminated"
-                elif outcome.giveup_reason is not None:
-                    call_outcome_label = "giveup"
-                else:
-                    call_outcome_label = "exhausted"
-                call_outcomes_total.labels(**labels, outcome=call_outcome_label).inc()
-                call_duration_seconds.labels(**labels, outcome=call_outcome_label).observe(
-                    outcome.elapsed_nanos / 1_000_000_000
-                )
-                retries_per_call.labels(**labels, outcome=call_outcome_label).observe(outcome.attempt.number - 1)
+            if outcome.is_final:
+                call_outcomes_total.labels(**labels, outcome=outcome_label).inc()
+                call_duration_seconds.labels(**labels, outcome=outcome_label).observe(outcome.elapsed_nanos / 1_000_000_000)
+                retries_per_call.labels(**labels, outcome=outcome_label).observe(outcome.attempt.number - 1)
 
             now_nanos: int = time.monotonic_ns()
             if now_nanos - last_export_time_nanos >= export_interval_nanos:
@@ -1118,7 +1103,7 @@ class TestMiscBackoffStrategies(unittest.TestCase):
             return "ok"
 
         def after_attempt(outcome: AttemptOutcome) -> None:
-            if not outcome.is_success and not outcome.is_exhausted:
+            if not outcome.is_final:
                 sleep_nanos.append(outcome.sleep_nanos)
 
         call_with_retries(fn, policy=retry_policy, backoff=backoff_strategy, after_attempt=after_attempt, log=None)
@@ -1156,7 +1141,7 @@ class TestMiscBackoffStrategies(unittest.TestCase):
         def after_attempt(outcome: AttemptOutcome) -> None:
             self.assertFalse(outcome.is_terminated)
             self.assertIsNone(outcome.giveup_reason)
-            if not outcome.is_success and not outcome.is_exhausted:
+            if not outcome.is_final:
                 retry_sleep_nanos.append(outcome.sleep_nanos)
                 self.assertIsInstance(outcome.result, RetryableError)
                 self.assertGreaterEqual(outcome.elapsed_nanos, 0)

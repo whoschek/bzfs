@@ -48,6 +48,7 @@ from bzfs_main.util.retry import (
     Attempt,
     AttemptOutcome,
     BackoffContext,
+    FnExitObserver,
     RetryableError,
     RetryExhaustedError,
     RetryLogConfig,
@@ -457,7 +458,7 @@ class TestCallWithRetries(unittest.TestCase):
 
         def after_attempt(outcome: AttemptOutcome) -> None:
             after_attempt_calls.append(outcome.attempt.number)
-            if not outcome.is_success and not outcome.is_exhausted:
+            if not outcome.is_final:
                 raise RetryableError("after_attempt abort")
 
         mock_sleep = MagicMock()
@@ -513,6 +514,7 @@ class TestCallWithRetries(unittest.TestCase):
         mock_log.log.assert_not_called()
         self.assertEqual(1, len(after_attempt_events))
         self.assertFalse(after_attempt_events[0].is_success)
+        self.assertTrue(after_attempt_events[0].is_final)
         self.assertTrue(after_attempt_events[0].is_exhausted)
         self.assertFalse(after_attempt_events[0].is_terminated)
         self.assertEqual("circuit breaker triggered", after_attempt_events[0].giveup_reason)
@@ -760,35 +762,33 @@ class TestCallWithRetries(unittest.TestCase):
         self.assertEqual([_fn.__name__, _raise_retryable_timeout.__name__], [frame.name for frame in frames[-2:]])
 
     def test_call_with_retries_on_exhaustion_returns_fallback_and_overrides_reraise(self) -> None:
-        """Ensures on_exhaustion() can return a fallback value instead of raising on exhaustion."""
-        retry_policy = RetryPolicy(
-            max_attempts=1, min_delay_secs=0, initial_max_delay_secs=0, max_delay_secs=0, timeout_secs=1
-        )
-        events: list[str] = []
+        """Report the original error once before the retry loop marks it exhausted and returns a fallback."""
+        error = RetryableError("fail")
+        events: list[tuple[str, bool]] = []
 
         def fn(attempt: Attempt) -> str:
-            raise RetryableError("fail") from ValueError("boom")
+            self.assertEqual(1, attempt.number)
+            raise error from ValueError("boom")
 
-        def after_attempt(outcome: AttemptOutcome) -> None:
-            self.assertTrue(outcome.is_exhausted)
-            events.append("after_attempt")
+        def observe(outcome: AttemptOutcome) -> None:
+            self.assertIs(error, outcome.result)
+            events.append(("on_fn_exit", outcome.is_exhausted))
 
         def on_exhaustion(outcome: AttemptOutcome) -> str:
-            self.assertTrue(outcome.is_exhausted)
-            self.assertIsInstance(outcome.result, RetryableError)
-            self.assertIs(outcome.result, sys.exc_info()[1])
-            events.append("on_exhaustion")
+            self.assertIs(error, outcome.result)
+            self.assertIs(error, sys.exc_info()[1])
+            events.append(("on_exhaustion", outcome.is_exhausted))
             return "fallback"
 
         actual = call_with_retries(
             fn,
-            policy=retry_policy,
-            after_attempt=after_attempt,
+            policy=RetryPolicy.no_retries(),
+            on_fn_exit=FnExitObserver(callback=observe),
+            after_attempt=lambda outcome: events.append(("after_attempt", outcome.is_exhausted)),
             on_exhaustion=on_exhaustion,
-            log=None,
         )
         self.assertEqual("fallback", actual)
-        self.assertEqual(["after_attempt", "on_exhaustion"], events)
+        self.assertEqual([("on_fn_exit", False), ("after_attempt", True), ("on_exhaustion", True)], events)
 
     def test_call_with_retries_on_exhaustion_called_exactly_once(self) -> None:
         """Ensures on_exhaustion() is called once (only) on the exhaustion path."""
@@ -934,12 +934,27 @@ class TestCallWithRetries(unittest.TestCase):
         warning_msg = warning_call_args[2]
         self.assertTrue(warning_msg.startswith("Retrying exhausted; giving up because the last [1/1] retries"))
 
+    def test_after_attempt_log_failure_ignores_non_retryable_error(self) -> None:
+        """A non-retryable OSError must not produce a retry log message."""
+        log = MagicMock(spec=Logger)
+        attempt = Attempt(1, 0, 0, 0, 0, RetryPolicy(), log, None)
+        outcome = AttemptOutcome(attempt, False, False, False, None, 0, 0, OSError())
+        after_attempt_log_failure(outcome)
+        log.log.assert_not_called()
+
     def test_default_format_msg(self) -> None:
         """Checks that the default formatter leaves a space before the retry count."""
         logconfig = RetryLogConfig()
         attempt = Attempt(1, 0, 0, 0, 0, RetryPolicy(logconfig=logconfig), None, None)
         outcome = AttemptOutcome(attempt, False, False, False, None, 0, 0, RetryableError(display_msg="connect"))
         self.assertEqual("Retrying connect ", logconfig.format_msg(outcome))
+
+    def test_default_format_msg_with_os_error(self) -> None:
+        """The default formatter omits the OSError message and keeps the prefix."""
+        logconfig = RetryLogConfig()
+        attempt = Attempt(1, 0, 0, 0, 0, RetryPolicy(logconfig=logconfig), None, None)
+        outcome = AttemptOutcome(attempt, False, False, False, None, 0, 0, OSError("denied"))
+        self.assertEqual("Retrying ", logconfig.format_msg(outcome))
 
     def test_default_format_duration(self) -> None:
         """Check duration formatting and rounding for retry log messages."""
@@ -1295,7 +1310,7 @@ class TestCallWithRetries(unittest.TestCase):
         retry_policy = RetryPolicy(max_attempts=2, max_delay_secs=0, timing=RetryTiming(monotonic_ns=lambda: 0))
         events: list[AttemptOutcome] = []
 
-        def fn(attempt: Attempt) -> None:
+        def fn(_attempt: Attempt) -> None:
             raise RetryableError("fail", retry_immediately_once=True) from ValueError("boom")
 
         def after_attempt(outcome: AttemptOutcome) -> None:
@@ -1307,6 +1322,7 @@ class TestCallWithRetries(unittest.TestCase):
             call_with_retries(fn, policy=retry_policy, after_attempt=after_attempt, log=None)
 
         self.assertEqual([1, 2], [event.attempt.number for event in events])
+        self.assertEqual([False, True], [event.is_final for event in events])
         outcome = events[-1]
         self.assertFalse(outcome.is_success)
         self.assertTrue(outcome.is_exhausted)
@@ -1337,36 +1353,133 @@ class TestCallWithRetries(unittest.TestCase):
             RetryPolicy(reraise="no")  # type: ignore[arg-type]
         self.assertIn("reraise", str(cm.exception))
 
-    def test_call_with_retries_on_retryable_error_called_once_per_failure(self) -> None:
-        """Ensures on_retryable_error runs once for each RetryableError raised by fn()."""
-        retry_policy = RetryPolicy(
-            max_attempts=2,
-            min_delay_secs=0,
-            initial_max_delay_secs=0,
-            max_delay_secs=0,
-            timeout_secs=10,
-            reraise=False,
-        )
-        seen_attempt_numbers: list[int] = []
-        seen_exhausted_flags: list[bool] = []
+    def test_after_attempt_reports_permanent_failure_without_fn_observer(self) -> None:
+        """A direct exception ends the retry loop without invoking the exhaustion handler."""
+        error = PermissionError("denied")
+        fn = MagicMock(side_effect=[RetryableError("busy"), error])
+        events: list[AttemptOutcome] = []
+        fallback = MagicMock()
+        policy = RetryPolicy(max_attempts=3, max_delay_secs=0)
+        with self.assertRaises(PermissionError) as cm:
+            call_with_retries(fn, policy, after_attempt=events.append, on_exhaustion=fallback)
+        self.assertIs(error, cm.exception)
+        self.assertEqual([False, True], [event.is_final for event in events])
+        outcome = events[-1]
+        self.assertIs(error, outcome.result)
+        self.assertFalse(outcome.is_success)
+        self.assertFalse(outcome.is_exhausted)
+        self.assertFalse(outcome.is_terminated)
+        self.assertIsNone(outcome.giveup_reason)
+        self.assertEqual(0, outcome.sleep_nanos)
+        fallback.assert_not_called()
 
-        def on_retryable_error(outcome: AttemptOutcome) -> None:
-            seen_attempt_numbers.append(outcome.attempt.number)
-            seen_exhausted_flags.append(outcome.is_exhausted)
-
-        def fn(_attempt: Attempt) -> str:
-            raise RetryableError("fail") from ValueError("boom")
-
-        with self.assertRaises(RetryExhaustedError):
-            RetryTemplate().call_with_retries(
+    def test_after_attempt_reports_failed_admission(self) -> None:
+        """A rejected attempt has a final outcome even though fn never ran."""
+        error = PermissionError("denied")
+        fn = MagicMock()
+        exits: list[AttemptOutcome] = []
+        events: list[AttemptOutcome] = []
+        with self.assertRaises(PermissionError):
+            call_with_retries(
                 fn,
-                policy=retry_policy,
-                on_retryable_error=on_retryable_error,
-                log=None,
+                RetryPolicy(),
+                before_attempt=MagicMock(side_effect=error),
+                on_fn_exit=FnExitObserver(callback=exits.append),
+                after_attempt=events.append,
             )
+        fn.assert_not_called()
+        self.assertEqual([], exits)
+        self.assertEqual([error], [event.result for event in events])
+        self.assertTrue(events[0].is_final)
 
-        self.assertEqual([1, 2], seen_attempt_numbers)
-        self.assertEqual([False, False], seen_exhausted_flags)
+    def test_on_fn_exit_precedes_retry_decisions_and_after_attempt(self) -> None:
+        """Distinguish raising an exception from returning it, before any retry decisions or logging."""
+        error = RetryableError("busy")
+        events: list[str] = []
+
+        def fn(attempt: Attempt) -> RetryableError:
+            if attempt.number == 1:
+                raise error
+            return error
+
+        def observe(outcome: AttemptOutcome) -> None:
+            self.assertIs(error, outcome.result)
+            self.assertEqual(0, outcome.sleep_nanos)
+            self.assertEqual(outcome.is_success, outcome.is_final)
+            events.append("returned" if outcome.is_success else "raised")
+
+        def backoff(context: BackoffContext) -> tuple[int, int]:
+            events.append("backoff")
+            return 1, 1
+
+        call_with_retries(
+            fn,
+            RetryPolicy(max_attempts=2, timing=RetryTiming(sleep=MagicMock())),
+            on_fn_exit=FnExitObserver(callback=observe, exceptions=()),
+            backoff=backoff,
+            giveup=lambda outcome: events.append("giveup"),
+            after_attempt=lambda outcome: events.append("after"),
+        )
+        self.assertEqual(["raised", "backoff", "giveup", "after", "returned", "after"], events)
+
+    def test_on_fn_exit_skips_failed_admission(self) -> None:
+        """Neither pre-call hook should report an exit when it prevents fn from running."""
+        exits: list[AttemptOutcome] = []
+        before = MagicMock(side_effect=[0, RetryableError("before_attempt"), 0, 0])
+        check = MagicMock(side_effect=[None, RetryableError("on_before_attempt"), None])
+        policy = RetryPolicy(max_attempts=4, max_delay_secs=0, timing=RetryTiming(on_before_attempt=check))
+
+        def fn(attempt: Attempt) -> None:
+            raise RetryableError("busy") from ValueError("cause")
+
+        with self.assertRaises(ValueError):
+            call_with_retries(fn, policy, before_attempt=before, on_fn_exit=FnExitObserver(callback=exits.append))
+        self.assertEqual([1, 4], [outcome.attempt.number for outcome in exits])
+        self.assertIsInstance(exits[-1].result, RetryableError)
+        self.assertFalse(exits[-1].is_exhausted)
+        self.assertFalse(exits[-1].is_final)
+
+    def test_on_fn_exit_failure_never_retries_fn(self) -> None:
+        """A RetryableError from the observer must propagate without repeating fn, even after success."""
+        for error in (None, RetryableError(), ValueError()):
+            with self.subTest(error=error):
+                fn = MagicMock(side_effect=error)
+                failure = RetryableError("observer failed")
+                observer = FnExitObserver(callback=MagicMock(side_effect=failure))
+                with self.assertRaises(RetryableError) as cm:
+                    call_with_retries(fn, RetryPolicy(max_attempts=2, max_delay_secs=0), on_fn_exit=observer)
+                self.assertIs(failure, cm.exception)
+                fn.assert_called_once()
+
+    def test_call_with_retries_does_not_swallow_keyboard_interrupt(self) -> None:
+        """An interrupt bypasses retry handling and reaches only observers that explicitly opt in."""
+        interrupt = KeyboardInterrupt()
+        fn = MagicMock(side_effect=interrupt)
+        exits: list[AttemptOutcome] = []
+        backoff = MagicMock()
+        sleep = MagicMock()
+        after_attempt = MagicMock()
+
+        template: RetryTemplate[None] = RetryTemplate(
+            fn=fn,
+            policy=RetryPolicy(max_attempts=2, timing=RetryTiming(sleep=sleep)),
+            backoff=backoff,
+            after_attempt=after_attempt,
+            on_fn_exit=FnExitObserver(callback=exits.append),
+        )
+        with self.assertRaises(KeyboardInterrupt):
+            template()
+        self.assertEqual([], exits)
+
+        observer = FnExitObserver(callback=exits.append, exceptions=(KeyboardInterrupt,))
+        with self.assertRaises(KeyboardInterrupt) as cm:
+            template.call_with_retries(fn, on_fn_exit=observer)
+        self.assertIs(interrupt, cm.exception)
+        self.assertEqual([interrupt], [outcome.result for outcome in exits])
+        self.assertEqual(2, fn.call_count)
+        backoff.assert_not_called()
+        sleep.assert_not_called()
+        after_attempt.assert_not_called()
 
     def test_call_with_retries_termination_event_can_flip_between_checks(self) -> None:
         """Ensures termination_event can become set between two consecutive is_set() checks."""
@@ -1441,13 +1554,15 @@ class TestCallWithRetries(unittest.TestCase):
         def after_attempt(outcome: AttemptOutcome) -> None:
             nonlocal terminated
             events.append(outcome)
-            if not outcome.is_exhausted:
+            if not outcome.is_final:
                 terminated = True
 
+        exits: list[AttemptOutcome] = []
         actual = call_with_retries(
             fn,
             policy=retry_policy,
             backoff=lambda ctx: (0, ctx.curr_max_delay_nanos),
+            on_fn_exit=FnExitObserver(callback=exits.append),
             after_attempt=after_attempt,
             on_exhaustion=lambda _outcome: "exhausted",
             log=None,
@@ -1456,6 +1571,8 @@ class TestCallWithRetries(unittest.TestCase):
         self.assertEqual("exhausted", actual)
         self.assertEqual([1], calls)
         self.assertEqual(2, len(events))
+        self.assertEqual([False], [outcome.is_terminated for outcome in exits])
+        self.assertEqual([False, True], [outcome.is_final for outcome in events])
         self.assertFalse(events[0].is_exhausted)
         self.assertFalse(events[0].is_terminated)
         self.assertTrue(events[1].is_exhausted)
@@ -1970,6 +2087,37 @@ class TestRetryTemplateCopy(unittest.TestCase):
 
 #############################################################################
 class TestRetryTemplateCall(unittest.TestCase):
+    def test_on_fn_exit_exception_filter_and_override(self) -> None:
+        """A per-call filter selects subclasses independently of the template's after_attempt callback."""
+        default: list[AttemptOutcome] = []
+        selected: list[AttemptOutcome] = []
+        attempts: list[AttemptOutcome] = []
+        denied = PermissionError("denied")
+        invalid = ValueError("invalid")
+        other = TypeError()
+        template: RetryTemplate[None] = RetryTemplate(
+            fn=MagicMock(side_effect=invalid),
+            policy=RetryPolicy(max_attempts=2, max_delay_secs=0),
+            on_fn_exit=FnExitObserver(callback=default.append),
+            after_attempt=attempts.append,
+        )
+        for error, exceptions in ((denied, (OSError,)), (invalid, (OSError,)), (other, ())):
+            fn = MagicMock(side_effect=error)
+            observer = FnExitObserver(callback=selected.append, exceptions=exceptions)
+            with self.assertRaises(type(error)) as cm:
+                template.call_with_retries(fn, on_fn_exit=observer)
+            self.assertIs(error, cm.exception)
+            fn.assert_called_once()
+        with self.assertRaises(ValueError):
+            template()
+        template.call_with_retries(MagicMock(return_value="ok"))
+        self.assertEqual([denied], [outcome.result for outcome in selected])
+        self.assertEqual([denied, invalid, other, invalid, "ok"], [outcome.result for outcome in attempts])
+        self.assertIs(selected[0], attempts[0])
+        self.assertFalse(selected[0].is_exhausted)
+        self.assertIsNone(selected[0].giveup_reason)
+        self.assertEqual([(False, invalid), (True, "ok")], [(outcome.is_success, outcome.result) for outcome in default])
+
     def test_call_context(self) -> None:
         """Checks that the operation name survives a retry and overrides apply to just one call."""
         seen: list[object] = []
