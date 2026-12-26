@@ -47,6 +47,9 @@ import bzfs_tests.test_retry
 import bzfs_tests.test_retry_async
 import bzfs_tests.test_retry_benchmark
 import bzfs_tests.test_retry_examples
+import bzfs_tests.test_retry_examples_aws_adaptive
+import bzfs_tests.test_retry_examples_google_adaptive
+import bzfs_tests.test_retry_examples_grpc
 import bzfs_tests.test_snapshot_cache
 import bzfs_tests.test_test_host_sh
 import bzfs_tests.test_utils
@@ -68,6 +71,9 @@ def main() -> None:
         bzfs_tests.test_retry_async,
         bzfs_tests.test_retry_benchmark,
         bzfs_tests.test_retry_examples,
+        bzfs_tests.test_retry_examples_google_adaptive,
+        bzfs_tests.test_retry_examples_grpc,
+        bzfs_tests.test_retry_examples_aws_adaptive,
         bzfs_tests.test_period_anchors,
         bzfs_tests.test_progress_reporter,
         bzfs_tests.test_parallel_iterator,

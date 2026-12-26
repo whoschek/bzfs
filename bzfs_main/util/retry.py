@@ -97,6 +97,9 @@ Expert Configuration:
       - See ``TestWrap`` for conditional callbacks and failure isolation with ``Wrap`` and ``AsyncWrap`` for callbacks like
         ``giveup`` and ``after_attempt``.
       - See ``RetryIntegrationExamples`` for circuit breakers, rate limiting and Prometheus metrics.
+    - ``test_retry_examples_google_adaptive.py``: implements Google SRE adaptive throttling.
+    - ``test_retry_examples_grpc.py``: implements gRPC retry throttling.
+    - ``test_retry_examples_aws_adaptive.py``: implements AWS adaptive retry mode.
     - ``test_retry_benchmark.py``: measures the cost of first-attempt success, retries and exhaustion without sleeping.
 
 Example Usage:
