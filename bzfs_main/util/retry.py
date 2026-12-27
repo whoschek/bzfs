@@ -219,13 +219,12 @@ def no_giveup(outcome: AttemptOutcome) -> object | None:
 
 
 def giveup_if_backoff_exceeds_deadline(outcome: AttemptOutcome) -> object | None:
-    """Implementation of ``giveup`` callback for call_with_retries() that gives up if the computed backoff sleep exceeds the
-    ``RetryPolicy.timeout_secs`` deadline; thread-safe."""
-    return (
-        None
-        if outcome.elapsed_nanos + outcome.sleep_nanos < outcome.attempt.policy.timeout_nanos
-        else "backoff exceeds deadline"
-    )
+    """Implementation of ``giveup`` callback for call_with_retries() that gives up if the computed backoff sleep currently
+    exceeds the ``RetryPolicy.timeout_secs`` deadline; thread-safe."""
+    policy: RetryPolicy = outcome.attempt.policy
+    if policy.timing.monotonic_ns() + outcome.sleep_nanos < outcome.attempt.call_start_time_nanos + policy.timeout_nanos:
+        return None
+    return "backoff exceeds deadline"
 
 
 def before_attempt_noop(attempt: Attempt) -> int:

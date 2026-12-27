@@ -521,53 +521,46 @@ class TestCallWithRetries(unittest.TestCase):
 
     def test_giveup_if_backoff_exceeds_deadline_stops_before_sleep(self) -> None:
         """Ensures giveup_if_backoff_exceeds_deadline() avoids sleeping past the elapsed-time budget."""
-        sleep = MagicMock()
-        retry_policy = RetryPolicy(
-            max_attempts=6,
-            min_delay_secs=0,
-            initial_max_delay_secs=0,
-            max_delay_secs=0,
-            timeout_secs=1e-6,
-            reraise=False,
-            timing=RetryTiming(
-                monotonic_ns=MagicMock(side_effect=[0, 100, 150, 950]),
-                sleep=sleep,
-            ),
-        )
+        now_nanos = 10_000
+        sleeps: list[int] = []
         after_attempt_events: list[AttemptOutcome] = []
+
+        def sleep(nanos: int, _attempt: Attempt) -> None:
+            nonlocal now_nanos
+            sleeps.append(nanos)
+            now_nanos += nanos
 
         def fn(attempt: Attempt) -> str:
             raise RetryableError("fail") from ValueError(f"boom {attempt.number}")
 
         def backoff(_context: BackoffContext) -> tuple[int, int]:
-            return 80, 0
-
-        def after_attempt(outcome: AttemptOutcome) -> None:
-            after_attempt_events.append(outcome)
+            nonlocal now_nanos
+            now_nanos += 100
+            return 400, 0
 
         def on_exhaustion(outcome: AttemptOutcome) -> str:
             self.assertEqual("backoff exceeds deadline", outcome.giveup_reason)
             return "fallback"
 
+        timing = RetryTiming(monotonic_ns=lambda: now_nanos, sleep=sleep)
         actual = call_with_retries(
             fn=fn,
-            policy=retry_policy,
+            policy=RetryPolicy(max_attempts=3, timeout_secs=1e-6, timing=timing),
             backoff=backoff,
             giveup=giveup_if_backoff_exceeds_deadline,
-            after_attempt=after_attempt,
+            after_attempt=after_attempt_events.append,
             on_exhaustion=on_exhaustion,
-            log=None,
         )
 
         self.assertEqual("fallback", actual)
-        self.assertEqual(2, len(after_attempt_events))
+        self.assertEqual([0, 500], [outcome.elapsed_nanos for outcome in after_attempt_events])
         self.assertFalse(after_attempt_events[0].is_exhausted)
         self.assertIsNone(after_attempt_events[0].giveup_reason)
-        self.assertEqual(80, after_attempt_events[0].sleep_nanos)
+        self.assertEqual(400, after_attempt_events[0].sleep_nanos)
         self.assertTrue(after_attempt_events[1].is_exhausted)
         self.assertEqual("backoff exceeds deadline", after_attempt_events[1].giveup_reason)
         self.assertEqual(0, after_attempt_events[1].sleep_nanos)
-        self.assertEqual(1, sleep.call_count)
+        self.assertEqual([400], sleeps)
 
     def test_call_with_retries_giveup_reason_in_retry_error(self) -> None:
         """Ensures giveup_reason is surfaced via RetryExhaustedError when reraise is disabled."""
