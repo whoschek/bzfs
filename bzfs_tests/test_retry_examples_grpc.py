@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 #
-"""GrpcThrottler.call_with_retries() implements synchronous retries with gRPC retry throttling.
+"""GrpcThrottler.call_with_retries[_async]() implements retries with gRPC retry throttling.
 
 Share one GrpcThrottler per server name to limit retries across RPC methods.
 
@@ -26,11 +26,13 @@ https://github.com/grpc/proposal/blob/master/A6-client-retries.md#throttling-ret
 from __future__ import (
     annotations,
 )
+import asyncio
 import logging
 import random
 import threading
 import unittest
 from collections.abc import (
+    Awaitable,
     Callable,
 )
 from fractions import (
@@ -43,6 +45,7 @@ from typing import (
     final,
 )
 from unittest.mock import (
+    AsyncMock,
     Mock,
 )
 
@@ -58,7 +61,9 @@ from bzfs_main.util.retry import (
     RetryTiming,
     after_attempt_log_failure,
     any_giveup,
+    any_giveup_async,
     call_with_retries,
+    call_with_retries_async,
     full_jitter_backoff_strategy,
     no_giveup,
     on_exhaustion_raise,
@@ -75,7 +80,7 @@ class GrpcPushbackError(Exception):
 
 @final
 class GrpcThrottler:
-    """Limit retries across all RPC methods and threads that use the same server name.
+    """Limit retries across all RPC methods, threads and tasks that use the same server name.
 
     The balance starts at max_tokens. Each successful RPC restores token_ratio tokens (rounded down to three decimal places),
     up to max_tokens. Each RetryableError or GrpcPushbackError raised by fn costs one token, even on the last attempt. Other
@@ -100,6 +105,28 @@ class GrpcThrottler:
         if type(pushback_ms) is int and pushback_ms >= 0:
             return pushback_ms * 1_000_000, context.attempt.policy.initial_max_delay_nanos
         return full_jitter_backoff_strategy(context)
+
+    @final
+    class _GrpcCall:
+        """Call state."""
+
+        def __init__(self, client: GrpcThrottler) -> None:
+            self._client: Final[GrpcThrottler] = client
+            self._giveup_reason: object | None = None
+
+        def record_response(self, outcome: AttemptOutcome) -> None:
+            """Update the shared balance and decide whether to throttle this RPC under the same lock."""
+            client = self._client
+            with client._lock:
+                if outcome.is_success:
+                    client._millitokens = min(client._capacity, client._millitokens + client._credit)
+                else:
+                    client._millitokens = max(0, client._millitokens - 1000)
+                    if client._millitokens <= client._capacity // 2:
+                        self._giveup_reason = "gRPC retry throttled"
+
+        def giveup(self, outcome: AttemptOutcome) -> object | None:
+            return self._giveup_reason
 
     def call_with_retries(
         self,
@@ -128,25 +155,38 @@ class GrpcThrottler:
         with giveup_reason="gRPC retry throttled". If gRPC permits a retry, the user-supplied giveup function can veto it by
         returning a non-None reason.
         """
-        # Save this call's decision so concurrent responses cannot change it between on_fn_exit and giveup.
-        giveup_reason: str | None = None
-
-        def _record_response(outcome: AttemptOutcome) -> None:
-            nonlocal giveup_reason
-            with self._lock:
-                if outcome.is_success:
-                    self._millitokens = min(self._capacity, self._millitokens + self._credit)
-                else:
-                    self._millitokens = max(0, self._millitokens - 1000)
-                    if self._millitokens <= self._capacity // 2:
-                        giveup_reason = "gRPC retry throttled"
-
+        call = self._GrpcCall(self)
         return call_with_retries(
             fn,
             policy,
-            on_fn_exit=FnExitObserver(callback=_record_response, exceptions=(GrpcPushbackError,)),
+            on_fn_exit=FnExitObserver(callback=call.record_response, exceptions=(GrpcPushbackError,)),
             backoff=self._backoff,
-            giveup=any_giveup((lambda outcome: giveup_reason, giveup)),
+            giveup=any_giveup((call.giveup, giveup)),
+            after_attempt=after_attempt,
+            on_exhaustion=on_exhaustion,
+            log=log,
+            call_context=call_context,
+        )
+
+    async def call_with_retries_async(
+        self,
+        fn: Callable[[Attempt], Awaitable[_T]],
+        policy: RetryPolicy,
+        *,
+        giveup: Callable[[AttemptOutcome], object | Awaitable[object]] = no_giveup,
+        after_attempt: Callable[[AttemptOutcome], Awaitable[None] | None] = after_attempt_log_failure,
+        on_exhaustion: Callable[[AttemptOutcome], _T | Awaitable[_T]] = on_exhaustion_raise,
+        log: logging.Logger | None = None,
+        call_context: object = None,
+    ) -> _T:
+        """Async version of call_with_retries()."""
+        call = self._GrpcCall(self)
+        return await call_with_retries_async(
+            fn,
+            policy,
+            on_fn_exit=FnExitObserver(callback=call.record_response, exceptions=(GrpcPushbackError,)),
+            backoff=self._backoff,
+            giveup=any_giveup_async((call.giveup, giveup)),
             after_attempt=after_attempt,
             on_exhaustion=on_exhaustion,
             log=log,
@@ -157,7 +197,11 @@ class GrpcThrottler:
 #############################################################################
 def suite() -> unittest.TestSuite:
     """Collect all gRPC retry throttling tests for the project test runner."""
-    return unittest.TestLoader().loadTestsFromTestCase(TestGrpcRetryThrottler)
+    test_cases = [
+        TestGrpcRetryThrottler,
+        TestAsyncGrpcRetryThrottler,
+    ]
+    return unittest.TestSuite(unittest.TestLoader().loadTestsFromTestCase(test_case) for test_case in test_cases)
 
 
 @final
@@ -359,6 +403,85 @@ class TestGrpcRetryThrottler(unittest.TestCase):
         for ratio in (0, -1, 0.0009, float("nan"), float("inf")):
             with self.assertRaises(ValueError):
                 GrpcThrottler(token_ratio=ratio)
+
+
+#############################################################################
+@final
+class TestAsyncGrpcRetryThrottler(unittest.IsolatedAsyncioTestCase):
+    async def test_pushback_resets_async_backoff(self) -> None:
+        """Await the exact pushback delay and restart the next ordinary retry at the initial jitter window."""
+        server = GrpcThrottler()
+        clock = _FakeClock()
+        sleep_async = AsyncMock(side_effect=clock.sleep)
+        timing = clock.timing.copy(sleep_async=sleep_async)
+        policy = RetryPolicy(max_attempts=4, initial_max_delay_secs=0.05, max_delay_secs=0.2, timing=timing)
+        send = AsyncMock(side_effect=[RetryableError(), RetryableError(attachment=250), RetryableError(), "ok"])
+        self.assertEqual("ok", await server.call_with_retries_async(send, policy))
+        self.assertEqual(3, sleep_async.await_count)
+        self.assertEqual([50_000_000, 250_000_000, 50_000_000], clock.sleeps)
+        self.assertEqual(7100, server._millitokens)  # three failures and one success
+
+    async def test_throttling_precedes_async_veto(self) -> None:
+        """At half capacity gRPC skips the caller's veto. Both reasons reach the async fallback with the original context."""
+        server = GrpcThrottler(max_tokens=4)
+        policy = RetryPolicy(max_attempts=2, max_delay_secs=0)
+        giveup = AsyncMock(return_value=False)  # Any non-None reason stops retries
+        cached = object()
+        outcomes: list[AttemptOutcome] = []
+
+        async def fallback(outcome: AttemptOutcome) -> object:
+            self.assertIs(outcome, outcomes[-1])
+            return outcome.attempt.call_context
+
+        send = AsyncMock(side_effect=RetryableError("unavailable"))
+        for reason in (False, "gRPC retry throttled"):
+            result = await server.call_with_retries_async(
+                send, policy, giveup=giveup, after_attempt=outcomes.append, on_exhaustion=fallback, call_context=cached
+            )
+            self.assertIs(cached, result)
+            self.assertEqual(reason, outcomes[-1].giveup_reason)
+        giveup.assert_awaited_once()
+        self.assertEqual(2, send.await_count)
+
+    async def test_interleaved_sync_failure_preserves_async_retry(self) -> None:
+        """A synchronous RPC reaches half capacity during backoff calculation. The async RPC already earned its retry."""
+        server = GrpcThrottler(max_tokens=4)
+        clock = _FakeClock()
+
+        def interleaved_rng() -> random.Random:
+            with self.assertRaises(RetryExhaustedError):
+                server.call_with_retries(_unavailable, RetryPolicy.no_retries())
+            return clock.timing.rng()
+
+        policy = RetryPolicy(max_attempts=2, max_delay_secs=0, timing=clock.timing.copy(rng=interleaved_rng))
+        send = AsyncMock(side_effect=[RetryableError(), "ok"])
+        self.assertEqual("ok", await server.call_with_retries_async(send, policy))
+        self.assertEqual(2100, server._millitokens)
+
+    async def test_only_server_pushback_costs_a_token_on_permanent_exit(self) -> None:
+        """A server veto costs one token. Cancellation and local errors leave the balance unchanged."""
+        server = GrpcThrottler(max_tokens=4)
+        policy = RetryPolicy(max_attempts=2, max_delay_secs=0)
+        for error in (GrpcPushbackError(), asyncio.CancelledError(), ValueError()):
+            with self.subTest(error=error), self.assertRaises(type(error)):
+                await server.call_with_retries_async(AsyncMock(side_effect=error), policy)
+            self.assertEqual(3000, server._millitokens)
+
+    async def test_cancelled_backoff_keeps_one_debit(self) -> None:
+        """Cancelling the backoff leaves the failed send charged once, affecting the next synchronous retry."""
+        server = GrpcThrottler(max_tokens=4)
+        timing = RetryTiming(sleep_async=AsyncMock(side_effect=asyncio.CancelledError()))
+        policy = RetryPolicy(max_attempts=2, max_delay_secs=0, timing=timing)
+        after_attempt = AsyncMock(return_value=None)
+        send = AsyncMock(side_effect=RetryableError("unavailable"))
+        with self.assertRaises(asyncio.CancelledError):
+            await server.call_with_retries_async(send, policy, after_attempt=after_attempt)
+        send.assert_awaited_once()
+        after_attempt.assert_awaited_once()
+        self.assertEqual(3000, server._millitokens)
+        with self.assertRaises(RetryExhaustedError) as cm:
+            server.call_with_retries(_succeed_on_retry, policy)
+        self.assertEqual("gRPC retry throttled", cm.exception.outcome.giveup_reason)
 
 
 #############################################################################

@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 #
-"""AwsAdaptiveThrottler.call_with_retries() implements synchronous retries with AWS adaptive retry mode.
+"""AwsAdaptiveThrottler.call_with_retries[_async]() implements retries with AWS adaptive retry mode.
 
 Use one AwsAdaptiveThrottler per independently throttled resource (e.g., a DynamoDB table) to pace all sends.
 
@@ -26,12 +26,14 @@ and https://github.com/boto/botocore/blob/develop/botocore/retries/adaptive.py
 from __future__ import (
     annotations,
 )
+import asyncio
 import logging
 import math
 import random
 import threading
 import unittest
 from collections.abc import (
+    Awaitable,
     Callable,
 )
 from typing import (
@@ -56,7 +58,9 @@ from bzfs_main.util.retry import (
     RetryTiming,
     after_attempt_log_failure,
     any_giveup,
+    any_giveup_async,
     call_with_retries,
+    call_with_retries_async,
     no_giveup,
     on_exhaustion_raise,
 )
@@ -129,31 +133,40 @@ class _AwsCubicRateLimiter:
                 return "AWS send delay exceeds deadline"
         return None
 
+    def _acquire_or_delay_nanos(self, attempt: Attempt) -> int:
+        """Return zero on admission or a positive delay before trying again, without reserving a future token."""
+        _check_termination(attempt)
+        with self._lock:
+            current_time_nanos: int = self._monotonic_ns()
+            delay_nanos: int = self._delay_nanos(current_time_nanos)
+            _check_termination(attempt)
+            if (
+                attempt.number > 1
+                and current_time_nanos + delay_nanos >= attempt.call_start_time_nanos + attempt.policy.timeout_nanos
+            ):
+                raise TimeoutError("AWS retry missed its send deadline")
+            if delay_nanos == 0 and self._is_rate_limiting_active:
+                # A later failure in timing.on_before_attempt does not restore this send token
+                self._refill(current_time_nanos)
+                self._tokens = max(0.0, self._tokens - 1)  # roundoff cannot create debt
+            return delay_nanos
+
     def before_attempt(self, attempt: Attempt) -> int:
         """Wait for a send token if rate limiting is active. Raise TimeoutError if a retry cannot start before its deadline,
         even when rate limiting is inactive. The deadline never blocks the first attempt.
 
         Return zero nanos because the wait is complete. The retry loop includes the wait in attempt.idle_nanos.
         """
-        while True:
-            _check_termination(attempt)
-            with self._lock:
-                current_time_nanos: int = self._monotonic_ns()
-                delay_nanos: int = self._delay_nanos(current_time_nanos)
-                _check_termination(attempt)
-                if (
-                    attempt.number > 1
-                    and current_time_nanos + delay_nanos >= attempt.call_start_time_nanos + attempt.policy.timeout_nanos
-                ):
-                    raise TimeoutError("AWS retry missed its send deadline")
-                if delay_nanos == 0:
-                    if self._is_rate_limiting_active:
-                        # A later failure in timing.on_before_attempt does not restore this send token
-                        self._refill(current_time_nanos)
-                        self._tokens = max(0.0, self._tokens - 1)  # roundoff cannot create debt
-                    return 0
+        while delay_nanos := self._acquire_or_delay_nanos(attempt):
             # Sleep outside the lock. Another caller may take the token or change the rate, so recheck on wakeup
             self._timing.sleep(delay_nanos, attempt)
+        return 0
+
+    async def before_attempt_async(self, attempt: Attempt) -> int:
+        """Wait cooperatively for admission, rechecking after each wakeup just like before_attempt()."""
+        while delay_nanos := self._acquire_or_delay_nanos(attempt):
+            await self._timing.sleep_async(delay_nanos, attempt)
+        return 0
 
     def record(self, *, throttled: bool) -> None:
         """Update the send rate for one completed request. A throttled response activates rate limiting even when the request
@@ -204,8 +217,8 @@ class AwsAdaptiveThrottler:
     requests replenish the retry quota.
 
     The first attempt of each call can wait indefinitely for a token. That wait counts toward the retry deadline set by
-    RetryPolicy.timeout_secs. Use RetryTiming.make_from(event) to interrupt waits. The default policy allows up to three
-    attempts per call.
+    RetryPolicy.timeout_secs. Use RetryTiming.make_from(event) to interrupt synchronous waits or
+    RetryTiming.make_from_asyncio(event) for asyncio waits. The default policy allows up to three attempts per call.
     """
 
     _CAPACITY: Final[int] = 500
@@ -244,6 +257,40 @@ class AwsAdaptiveThrottler:
             delay_nanos = max(delay_nanos, min(error.attachment * 1_000_000, delay_nanos + 5 * _SECOND))
         return delay_nanos, context.curr_max_delay_nanos
 
+    @final
+    class _AwsCall:
+        """Call state."""
+
+        def __init__(self, client: AwsAdaptiveThrottler) -> None:
+            self._client: Final[AwsAdaptiveThrottler] = client
+            self._last_send_number: int = 0
+            self._refund: int = 1  # A successful first send earns one token. A successful retry restores its cost.
+
+        def record_response(self, outcome: AttemptOutcome) -> None:
+            self._last_send_number = outcome.attempt.number
+            # Even permanent failures count toward the measured response rate
+            client = self._client
+            client._limiter.record(throttled=not outcome.is_success and client._is_throttle(outcome.result))
+            if outcome.is_success:
+                with client._lock:
+                    client._quota = min(client._CAPACITY, client._quota + self._refund)
+
+        def acquire_retry_quota(self, outcome: AttemptOutcome) -> object | None:
+            # Spend quota only if both backoff and rate limiting leave time for another send
+            limiter_giveup_reason: object | None = self._client._limiter.giveup(outcome)
+            if limiter_giveup_reason is not None:
+                return limiter_giveup_reason
+            if outcome.attempt.number != self._last_send_number:
+                return None  # fn did not run on this attempt. Preserve the quota and any pending refund.
+            client = self._client
+            cost: int = 5 if client._is_throttle(outcome.result) else 14
+            with client._lock:
+                if client._quota < cost:
+                    return "AWS retry quota exhausted"
+                client._quota -= cost
+            self._refund = cost
+            return None
+
     def call_with_retries(
         self,
         fn: Callable[[Attempt], _T],
@@ -264,41 +311,39 @@ class AwsAdaptiveThrottler:
         If the quota or deadline prevents scheduling a retry, on_exhaustion runs. If a scheduled retry can no longer start
         before the deadline, the rate limiter raises TimeoutError without calling on_exhaustion.
         """
-        last_send_number: int = 0
-        refund: int = 1  # A successful first send earns one token. A successful retry restores its cost.
-
-        def _record_response(outcome: AttemptOutcome) -> None:
-            nonlocal last_send_number
-            last_send_number = outcome.attempt.number
-            # Even permanent failures count toward the measured response rate
-            self._limiter.record(throttled=not outcome.is_success and self._is_throttle(outcome.result))
-            if outcome.is_success:
-                with self._lock:
-                    self._quota = min(self._CAPACITY, self._quota + refund)
-
-        def _acquire_retry_quota(outcome: AttemptOutcome) -> object | None:
-            # Spend quota only if both backoff and rate limiting leave time for another send
-            limiter_giveup_reason: object | None = self._limiter.giveup(outcome)
-            if limiter_giveup_reason is not None:
-                return limiter_giveup_reason
-            if outcome.attempt.number != last_send_number:
-                return None  # fn did not run on this attempt. Preserve the quota and any pending refund.
-            cost = 5 if self._is_throttle(outcome.result) else 14
-            with self._lock:
-                if self._quota < cost:
-                    return "AWS retry quota exhausted"
-                self._quota -= cost
-            nonlocal refund
-            refund = cost
-            return None
-
+        call = self._AwsCall(self)
         return call_with_retries(
             fn,
             self._policy,
             before_attempt=self._limiter.before_attempt,
-            on_fn_exit=FnExitObserver(callback=_record_response),
+            on_fn_exit=FnExitObserver(callback=call.record_response),
             backoff=self._backoff,
-            giveup=any_giveup((giveup, _acquire_retry_quota)),
+            giveup=any_giveup((giveup, call.acquire_retry_quota)),
+            after_attempt=after_attempt,
+            on_exhaustion=on_exhaustion,
+            log=log,
+            call_context=call_context,
+        )
+
+    async def call_with_retries_async(
+        self,
+        fn: Callable[[Attempt], Awaitable[_T]],
+        *,
+        giveup: Callable[[AttemptOutcome], object | Awaitable[object]] = no_giveup,
+        after_attempt: Callable[[AttemptOutcome], Awaitable[None] | None] = after_attempt_log_failure,
+        on_exhaustion: Callable[[AttemptOutcome], _T | Awaitable[_T]] = on_exhaustion_raise,
+        log: logging.Logger | None = None,
+        call_context: object = None,
+    ) -> _T:
+        """Async version of call_with_retries()."""
+        call = self._AwsCall(self)
+        return await call_with_retries_async(
+            fn,
+            self._policy,
+            before_attempt=self._limiter.before_attempt_async,
+            on_fn_exit=FnExitObserver(callback=call.record_response),
+            backoff=self._backoff,
+            giveup=any_giveup_async((giveup, call.acquire_retry_quota)),
             after_attempt=after_attempt,
             on_exhaustion=on_exhaustion,
             log=log,
@@ -309,7 +354,11 @@ class AwsAdaptiveThrottler:
 #############################################################################
 def suite() -> unittest.TestSuite:
     """Collect all AWS adaptive retry mode tests for the project test runner."""
-    return unittest.TestLoader().loadTestsFromTestCase(TestAwsAdaptiveThrottler)
+    test_cases = [
+        TestAwsAdaptiveThrottler,
+        TestAsyncAwsAdaptiveThrottler,
+    ]
+    return unittest.TestSuite(unittest.TestLoader().loadTestsFromTestCase(test_case) for test_case in test_cases)
 
 
 @final
@@ -784,6 +833,170 @@ class TestAwsAdaptiveThrottler(unittest.TestCase):
         with self.assertRaises(RetryExhaustedError):
             client.call_with_retries(send)
         self.assertEqual([25_000_000, 60_000_000, 5_100_000_000], clock.sleeps)
+
+
+#############################################################################
+@final
+class TestAsyncAwsAdaptiveThrottler(unittest.IsolatedAsyncioTestCase):
+    def setUp(self) -> None:
+        """Start with a 500 ms backoff and a token due at 2 s. Fail immediately on any blocking sleep."""
+        self.clock = _FakeClock(0.5)
+
+        async def sleep_async(nanos: int, attempt: Attempt) -> None:
+            self.clock.sleep(nanos, attempt)
+
+        def unexpected_sleep(nanos: int, attempt: Attempt) -> None:
+            self.fail("unexpected synchronous sleep")
+
+        self.timing = self.clock.timing.copy(sleep=unexpected_sleep, sleep_async=sleep_async)
+        self.policy = _AWS_RETRY_POLICY.copy(max_attempts=2, timeout_secs=2.25, timing=self.timing)
+
+    @staticmethod
+    async def _throttle_once(attempt: Attempt) -> Attempt:
+        if attempt.number == 1:
+            raise RetryableError(category="THROTTLING")
+        return attempt
+
+    async def test_backoff_then_send_token(self) -> None:
+        """Only the remaining token wait belongs to the second attempt. Success restores its retry charge."""
+        client = AwsAdaptiveThrottler(policy=self.policy)
+        outcomes: list[AttemptOutcome] = []
+        context = object()
+        retry = await client.call_with_retries_async(
+            self._throttle_once, after_attempt=outcomes.append, call_context=context
+        )
+        self.assertIs(context, retry.call_context)
+        self.assertEqual([1, 2], [outcome.attempt.number for outcome in outcomes])
+        self.assertEqual([500_000_000, 1_500_000_000], self.clock.sleeps)
+        self.assertEqual([500_000_000, 0], [outcome.sleep_nanos for outcome in outcomes])
+        self.assertEqual(1_500_000_000, retry.before_attempt_sleep_nanos())
+        self.assertEqual(2 * _SECOND, retry.idle_nanos)
+        self.assertEqual(500, client._quota)
+
+        async def send(attempt: Attempt) -> Attempt:
+            return attempt
+
+        first = await client.call_with_retries_async(send)
+        self.assertEqual(1, first.number)
+        self.assertEqual(625_000_000, first.before_attempt_sleep_nanos())
+
+    async def test_immediate_retry_still_waits_for_a_token(self) -> None:
+        """Even with zero backoff, a retry requires both quota and a send token."""
+        client = AwsAdaptiveThrottler(policy=self.policy.copy(max_delay_secs=0))
+
+        async def send(attempt: Attempt) -> int:
+            if attempt.number == 1:
+                raise RetryableError(category="THROTTLING")
+            return client._quota
+
+        self.assertEqual(495, await client.call_with_retries_async(send))
+        self.assertEqual([0, 2 * _SECOND], self.clock.sleeps)
+
+    async def test_early_wakeups_preserve_token_time(self) -> None:
+        """An early backoff wakeup changes measured admission time. Repeated wakes must leave the token due at 2 s."""
+
+        async def wake_early(nanos: int, attempt: Attempt) -> None:
+            self.clock.sleep(min(nanos, 200_000_000), attempt)
+
+        timing = self.timing.copy(sleep_async=wake_early)
+        client = AwsAdaptiveThrottler(policy=self.policy.copy(timing=timing, timeout_secs=2.000000001))
+        retry = await client.call_with_retries_async(self._throttle_once)
+        self.assertEqual([200_000_000] * 10, self.clock.sleeps)
+        self.assertEqual(2 * _SECOND, retry.attempt_start_time_nanos)
+        self.assertEqual(1_800_000_000, retry.before_attempt_sleep_nanos())
+        self.assertEqual(2_300_000_000, retry.idle_nanos)  # requested backoff plus actual admission time
+
+    async def test_competing_sync_send_pushes_retry_to_deadline(self) -> None:
+        """A synchronous caller can take the token while the async retry sleeps. The next token is due too late."""
+
+        async def wait(nanos: int, attempt: Attempt) -> None:
+            self.assertFalse(client._limiter._lock.locked())
+            self.clock.sleep(nanos, attempt)
+            if self.clock.current_time_nanos == 2 * _SECOND:
+                client.call_with_retries(lambda other: None)
+
+        timing = self.timing.copy(sleep_async=wait)
+        client = AwsAdaptiveThrottler(policy=self.policy.copy(timing=timing, timeout_secs=2.625))
+        with self.assertRaisesRegex(TimeoutError, "deadline"):
+            await client.call_with_retries_async(self._throttle_once)
+        self.assertEqual([500_000_000, 1_500_000_000], self.clock.sleeps)
+        self.assertEqual(496, client._quota)  # 500 - 5 for retry approval + 1 for the competing success
+
+    async def test_cancellation_during_token_wait(self) -> None:
+        """Cancelling a suspended waiter leaves its token available and its approved retry charged."""
+
+        async def wait(nanos: int, attempt: Attempt) -> None:
+            if attempt.number == 1:
+                self.clock.sleep(nanos, attempt)
+                return
+            self.assertEqual(1_500_000_000, nanos)
+            task = asyncio.current_task()
+            assert task is not None
+            asyncio.get_running_loop().call_soon(task.cancel)
+            await asyncio.sleep(0)
+
+        client = AwsAdaptiveThrottler(policy=self.policy.copy(timing=self.timing.copy(sleep_async=wait)))
+        outcomes: list[AttemptOutcome] = []
+        task = asyncio.create_task(client.call_with_retries_async(self._throttle_once, after_attempt=outcomes.append))
+        with self.assertRaises(asyncio.CancelledError):
+            await task
+        self.assertEqual([1], [outcome.attempt.number for outcome in outcomes])
+        self.assertEqual(0, client._limiter._response_rate)  # no response at the half-second sample boundary
+        self.assertEqual(495, client._quota)
+        self.clock.current_time_nanos = 2 * _SECOND
+        client.call_with_retries(lambda attempt: None)  # synchronous sleep would fail
+
+    async def test_shutdown_at_deadline_preserves_token(self) -> None:
+        """Shutdown wins over timeout on wakeup, even with a custom policy hook. The unsent attempt exhausts."""
+        stop = asyncio.Event()
+
+        async def wait(nanos: int, attempt: Attempt) -> None:
+            self.clock.sleep(nanos, attempt)
+            if attempt.number == 2:
+                self.clock.current_time_nanos = self.policy.timeout_nanos
+                stop.set()
+
+        timing = self.timing.copy(sleep_async=wait, is_terminated=lambda _: stop.is_set(), on_before_attempt=lambda _: None)
+        client = AwsAdaptiveThrottler(policy=self.policy.copy(timing=timing))
+        outcomes: list[AttemptOutcome] = []
+        with self.assertRaises(RetryTerminationError):
+            await client.call_with_retries_async(self._throttle_once, after_attempt=outcomes.append)
+        self.assertEqual([1, 2], [outcome.attempt.number for outcome in outcomes])
+        self.assertTrue(outcomes[-1].is_exhausted)
+        self.assertTrue(outcomes[-1].is_terminated)
+        self.assertEqual(0, client._limiter._response_rate)
+        self.assertEqual(495, client._quota)
+        stop.clear()
+        client.call_with_retries(lambda attempt: None)
+
+    async def test_giveup_time_precedes_quota_charge(self) -> None:
+        """Await the caller's giveup before checking the deadline. The backoff then exactly consumes the budget."""
+
+        async def giveup(outcome: AttemptOutcome) -> None:
+            self.clock.current_time_nanos += 1_750_000_000
+
+        async def fallback(outcome: AttemptOutcome) -> Attempt:
+            self.assertEqual("backoff exceeds deadline", outcome.giveup_reason)
+            return outcome.attempt
+
+        client = AwsAdaptiveThrottler(policy=self.policy)
+        result = await client.call_with_retries_async(self._throttle_once, giveup=giveup, on_exhaustion=fallback)
+        self.assertEqual(1, result.number)
+        self.assertEqual([], self.clock.sleeps)
+        self.assertEqual(500, client._quota)
+
+    async def test_after_attempt_time_follows_quota_charge(self) -> None:
+        """Spending 1.75 s after approval makes admission time out without refunding the retry charge."""
+
+        async def after_attempt(outcome: AttemptOutcome) -> None:
+            if outcome.attempt.number == 1:
+                self.clock.current_time_nanos += 1_750_000_000
+
+        client = AwsAdaptiveThrottler(policy=self.policy)
+        with self.assertRaisesRegex(TimeoutError, "deadline"):
+            await client.call_with_retries_async(self._throttle_once, after_attempt=after_attempt)
+        self.assertEqual([500_000_000], self.clock.sleeps)
+        self.assertEqual(495, client._quota)
 
 
 #############################################################################

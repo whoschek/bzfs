@@ -12,8 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 #
-"""GoogleSreAdaptiveThrottler.call_with_retries() implements synchronous retries with Google SRE Client-Side Adaptive
-Throttling.
+"""GoogleSreAdaptiveThrottler.call_with_retries[_async]() implements retries with Google SRE Client-Side Adaptive Throttling.
 
 Reuse one GoogleSreAdaptiveThrottler per backend service to reject requests during overload.
 
@@ -27,6 +26,7 @@ https://github.com/grpc/grpc-go/blob/master/balancer/rls/internal/adaptive/adapt
 from __future__ import (
     annotations,
 )
+import asyncio
 import logging
 import math
 import random
@@ -36,6 +36,7 @@ from collections import (
     deque,
 )
 from collections.abc import (
+    Awaitable,
     Callable,
 )
 from dataclasses import (
@@ -48,6 +49,7 @@ from typing import (
     final,
 )
 from unittest.mock import (
+    AsyncMock,
     Mock,
 )
 
@@ -62,6 +64,7 @@ from bzfs_main.util.retry import (
     RetryTiming,
     after_attempt_log_failure,
     call_with_retries,
+    call_with_retries_async,
     giveup_if_backoff_exceeds_deadline,
     no_giveup,
     on_exhaustion_raise,
@@ -150,6 +153,23 @@ class GoogleSreAdaptiveThrottler:
             self._num_accepts += 1
             bucket.num_accepts += 1
 
+    @final
+    class _GoogleSreCall:
+        """Call state."""
+
+        def __init__(self, client: GoogleSreAdaptiveThrottler) -> None:
+            self._client: Final[GoogleSreAdaptiveThrottler] = client
+            # Count each response in the second the request started. In-flight requests must not look like failures.
+            self._bucket: _Traffic  # Set by before_attempt before fn can run
+
+        def before_attempt(self, attempt: Attempt) -> int:
+            self._bucket = self._client._admit(attempt)
+            return 0
+
+        def record_response(self, outcome: AttemptOutcome) -> None:
+            with self._client._lock:
+                self._client._record(self._bucket, accepted=outcome.is_success)
+
     def call_with_retries(
         self,
         fn: Callable[[Attempt], _T],
@@ -169,24 +189,38 @@ class GoogleSreAdaptiveThrottler:
         trigger a retry or on_exhaustion. Other exceptions from fn propagate without changing the counts. Any non-None reason
         from the user-supplied giveup function stops retries before the next admission check.
         """
-        # Count each response in the second the request started. In-flight requests must not look like failures.
-        bucket: _Traffic
-
-        def _before_attempt(attempt: Attempt) -> int:
-            nonlocal bucket
-            bucket = self._admit(attempt)
-            return 0
-
-        def _record_response(outcome: AttemptOutcome) -> None:
-            with self._lock:
-                self._record(bucket, accepted=outcome.is_success)
-
+        call = self._GoogleSreCall(self)
         # _admit already counts attempts it rejects. FnExitObserver sees only attempts that reached fn
         return call_with_retries(
             fn,
             policy,
-            before_attempt=_before_attempt,
-            on_fn_exit=FnExitObserver(callback=_record_response, exceptions=(ServerThrottledError,)),
+            before_attempt=call.before_attempt,
+            on_fn_exit=FnExitObserver(callback=call.record_response, exceptions=(ServerThrottledError,)),
+            giveup=giveup,
+            after_attempt=after_attempt,
+            on_exhaustion=on_exhaustion,
+            log=log,
+            call_context=call_context,
+        )
+
+    async def call_with_retries_async(
+        self,
+        fn: Callable[[Attempt], Awaitable[_T]],
+        policy: RetryPolicy,
+        *,
+        giveup: Callable[[AttemptOutcome], object | Awaitable[object]] = no_giveup,
+        after_attempt: Callable[[AttemptOutcome], Awaitable[None] | None] = after_attempt_log_failure,
+        on_exhaustion: Callable[[AttemptOutcome], _T | Awaitable[_T]] = on_exhaustion_raise,
+        log: logging.Logger | None = None,
+        call_context: object = None,
+    ) -> _T:
+        """Async version of call_with_retries()."""
+        call = self._GoogleSreCall(self)
+        return await call_with_retries_async(
+            fn,
+            policy,
+            before_attempt=call.before_attempt,
+            on_fn_exit=FnExitObserver(callback=call.record_response, exceptions=(ServerThrottledError,)),
             giveup=giveup,
             after_attempt=after_attempt,
             on_exhaustion=on_exhaustion,
@@ -198,7 +232,11 @@ class GoogleSreAdaptiveThrottler:
 #############################################################################
 def suite() -> unittest.TestSuite:
     """Collect all Google SRE adaptive throttling tests for the project test runner."""
-    return unittest.TestLoader().loadTestsFromTestCase(TestGoogleSreThrottler)
+    test_cases = [
+        TestGoogleSreThrottler,
+        TestAsyncGoogleSreThrottler,
+    ]
+    return unittest.TestSuite(unittest.TestLoader().loadTestsFromTestCase(test_case) for test_case in test_cases)
 
 
 @final
@@ -440,6 +478,92 @@ class TestGoogleSreThrottler(unittest.TestCase):
         for k in (0.9, float("nan"), float("inf")):
             with self.assertRaises(ValueError):
                 GoogleSreAdaptiveThrottler(k=k)
+
+
+#############################################################################
+@final
+class TestAsyncGoogleSreThrottler(unittest.IsolatedAsyncioTestCase):
+    async def test_retry_earns_credit_in_its_own_window(self) -> None:
+        """A two-minute async backoff expires the refusal. Only the successful retry remains in the window."""
+        server = GoogleSreAdaptiveThrottler()
+        clock = _FakeClock(0, 0)
+        sleep_async = AsyncMock(side_effect=clock.sleep)
+        timing = clock.timing.copy(sleep_async=sleep_async)
+        policy = RetryPolicy(max_attempts=2, min_delay_secs=120, max_delay_secs=120, timeout_secs=121, timing=timing)
+
+        async def send(attempt: Attempt) -> int:
+            return _succeed_on_retry(attempt)
+
+        self.assertEqual(2, await server.call_with_retries_async(send, policy))
+        sleep_async.assert_awaited_once()
+        self.assertEqual([120 * _SECOND], clock.sleeps)
+        self.assertEqual((1, 1), (server._num_requests, server._num_accepts))
+
+    async def test_overlapping_calls_keep_their_start_times(self) -> None:
+        """A late success belongs to its expired bucket. A recent server refusal still throttles synchronous traffic."""
+        server = GoogleSreAdaptiveThrottler()
+        clock = _FakeClock(0, 0, 0.49)
+        policy = RetryPolicy.no_retries().copy(timing=clock.timing)
+
+        async def slow_request(attempt: Attempt) -> str:
+            self.assertFalse(server._lock.locked())
+            clock.current_time_nanos += 120 * _SECOND
+            refuse = AsyncMock(side_effect=ServerThrottledError())
+            with self.assertRaises(ServerThrottledError):
+                await asyncio.create_task(server.call_with_retries_async(refuse, policy))
+            return "accepted"
+
+        self.assertEqual("accepted", await server.call_with_retries_async(slow_request, policy))
+        self.assertEqual((1, 0), (server._num_requests, server._num_accepts))
+        with self.assertRaises(ClientThrottledError):
+            server.call_with_retries(lambda _: self.fail("sent despite local throttling"), policy)
+
+    async def test_client_rejection_counts_once(self) -> None:
+        """An async observer sees both refusals, though only the first attempt reached the backend."""
+        server = GoogleSreAdaptiveThrottler()
+        clock = _FakeClock(0, 0.49)
+        policy = RetryPolicy(max_attempts=2, max_delay_secs=0, timing=clock.timing)
+        send = AsyncMock(side_effect=RetryableError("unavailable"))
+        outcomes: list[AttemptOutcome] = []
+
+        async def after_attempt(outcome: AttemptOutcome) -> None:
+            outcomes.append(outcome)
+
+        with self.assertRaises(ClientThrottledError) as cm:
+            await server.call_with_retries_async(send, policy, after_attempt=after_attempt)
+        send.assert_awaited_once()
+        self.assertEqual([False, True], [outcome.is_final for outcome in outcomes])
+        self.assertIs(cm.exception, outcomes[-1].result)
+        self.assertEqual((2, 0), (server._num_requests, server._num_accepts))
+
+    async def test_async_veto_and_fallback(self) -> None:
+        """A veto skips the next admission draw. Returning cached data must leave the backend refusal on record."""
+        server = GoogleSreAdaptiveThrottler()
+        policy = RetryPolicy(max_attempts=2, max_delay_secs=0, timing=_FakeClock(0).timing)
+        cached = object()
+
+        async def giveup(outcome: AttemptOutcome) -> str:
+            return "use cache"
+
+        async def fallback(outcome: AttemptOutcome) -> object:
+            self.assertEqual("use cache", outcome.giveup_reason)
+            return outcome.attempt.call_context
+
+        send = AsyncMock(side_effect=RetryableError("unavailable"))
+        result = await server.call_with_retries_async(
+            send, policy, giveup=giveup, on_exhaustion=fallback, call_context=cached
+        )
+        self.assertIs(cached, result)
+        self.assertEqual((1, 0), (server._num_requests, server._num_accepts))
+
+    async def test_cancellation_and_local_errors_leave_counts_unchanged(self) -> None:
+        """Cancellation and local failures convey no information about backend capacity."""
+        server = GoogleSreAdaptiveThrottler()
+        policy = RetryPolicy.no_retries().copy(timing=_FakeClock(0, 0).timing)
+        for error in (asyncio.CancelledError(), FileNotFoundError()):
+            with self.subTest(error=error), self.assertRaises(type(error)):
+                await server.call_with_retries_async(AsyncMock(side_effect=error), policy)
+        self.assertEqual((0, 0), (server._num_requests, server._num_accepts))
 
 
 #############################################################################
