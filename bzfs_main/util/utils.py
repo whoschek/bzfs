@@ -264,16 +264,14 @@ def human_readable_bytes(num_bytes: float, *, separator: str = " ", precision: i
 
 
 def human_readable_duration(duration: float, *, unit: str = "ns", separator: str = "", precision: int | None = None) -> str:
-    """Formats a duration in human units, automatically scaling as needed; for example "567ms"."""
+    """Formats a duration in human units, automatically scaling as needed; e.g. duration=0.567, unit="s" -> "567ms"."""
     units = ("ns", "μs", "ms", "s", "m", "h", "d")
     i = units.index(unit)
     if duration != 0:
         nanos = (1, 1_000, 1_000_000, 1_000_000_000, 60 * 1_000_000_000, 60 * 60 * 1_000_000_000, 24 * 3600 * 1_000_000_000)
         duration *= nanos[i]
         abs_duration = abs(duration)
-        i = 0
-        while i + 1 < len(nanos) and abs_duration >= nanos[i + 1]:
-            i += 1
+        i = bisect.bisect_right(nanos, abs_duration) - 1 if abs_duration >= 1 else 0  # largest unit that fits, or ns
         duration /= nanos[i]
     if precision is not None and round(duration, precision) == 0:
         duration = 0.0  # normalize negative zero before fixed-precision formatting
