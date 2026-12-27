@@ -74,7 +74,7 @@ Expert Configuration:
   switching endpoints or resuming from an offset.
 - Use ``[Async]RetryTemplate`` as a bag-of-knobs configuration template for functions that shall be retried in similar ways.
 - Or package up all knobs plus a ``fn(attempt: Attempt)`` function into a self-contained auto-retrying higher-level function
-  by constructing a ``[Async]RetryTemplate`` object (which is a ``Callable`` function itself).
+  via ``functools.partial(template.call_with_retries, fn)`` or a closure.
 - To keep calling code retry-transparent, set ``RetryPolicy.reraise=True`` (the default) *and* raise retryable failures as
   ``raise RetryableError(...) from exc``. Client code now won't notice whether call_with_retries* is used or not.
 - To make exhaustion observable to calling code, set ``RetryPolicy.reraise=False``: by default call_with_retries* now always
@@ -169,8 +169,6 @@ from typing import (
     NamedTuple,
     NoReturn,
     TypeVar,
-    Union,
-    cast,
     final,
 )
 
@@ -1167,11 +1165,6 @@ class RetryPolicy:
 
 
 #############################################################################
-def _fn_not_implemented(_attempt: Attempt) -> NoReturn:
-    """Default implementation of ``fn`` callback for RetryTemplate; always raises."""
-    raise NotImplementedError("Provide fn when calling RetryTemplate")
-
-
 NO_LOGGER: Final[logging.Logger] = logging.Logger("NULL")  # noqa: LOG001 do not register dummy logger with Logger.manager
 NO_LOGGER.addHandler(logging.NullHandler())  # prevents lastResort fallback
 NO_LOGGER.disabled = True
@@ -1180,53 +1173,32 @@ NO_LOGGER.propagate = False
 NO_CALL_CONTEXT: Final[object] = object()
 
 _P = ParamSpec("_P")
-_R = TypeVar("_R")
 
 
 @dataclass(frozen=True, **_KW_ONLY)
 @final
-class RetryTemplate(Generic[_T]):
-    """Convenience class that aggregates all knobs for call_with_retries(); and is itself callable too; immutable."""
+class RetryTemplate:
+    """Immutable convenience class that aggregates shared knobs for call_with_retries()."""
 
-    fn: Callable[[Attempt], _T] = _fn_not_implemented  # set this to make the RetryTemplate object itself callable
     policy: RetryPolicy = RetryPolicy()  # specifies how ``RetryableError`` shall be retried
     before_attempt: Callable[[Attempt], int] = before_attempt_noop  # e.g. wait due to rate limiting or internal backpressure
     on_fn_exit: FnExitObserver[None] = _NO_FN_EXITOBSERVER  # observe actual fn exit (return or exception)
     backoff: BackoffStrategy = full_jitter_backoff_strategy  # computes delay time before next retry attempt, after failure
     giveup: Callable[[AttemptOutcome], object | None] = no_giveup  # stop retrying based on domain-specific logic, e.g. time
     after_attempt: Callable[[AttemptOutcome], None] = after_attempt_log_failure  # e.g. record metrics and/or custom logging
-    on_exhaustion: Callable[[AttemptOutcome], _T] = on_exhaustion_raise  # raise error or return fallback value
     log: logging.Logger | None = None  # set this to ``None`` to disable logging
     call_context: object = dataclasses.field(default=None, repr=False, compare=False)  # passed to all callbacks via Attempt
 
-    def copy(self, **override_kwargs: Any) -> RetryTemplate[_T]:
+    def copy(self, **override_kwargs: Any) -> RetryTemplate:
         """Creates a new object copying an existing one with the specified fields overridden for customization; thread-safe.
 
         Example usage: retry_template.copy(policy=policy.copy(max_delay_secs=2, timeout_secs=10), log=None)
         """
         return dataclasses.replace(self, **override_kwargs)
 
-    def __call__(self) -> _T:
-        """Invokes ``self.fn`` via the call_with_retries() retry loop using the stored parameters; thread-safe.
-
-        Example Usage: result: str = retry_template.copy(fn=...)()
-        """
-        return call_with_retries(
-            fn=self.fn,
-            policy=self.policy,
-            before_attempt=self.before_attempt,
-            on_fn_exit=self.on_fn_exit,
-            backoff=self.backoff,
-            giveup=self.giveup,
-            after_attempt=self.after_attempt,
-            on_exhaustion=self.on_exhaustion,
-            log=self.log,
-            call_context=self.call_context,
-        )
-
     def call_with_retries(
         self,
-        fn: Callable[[Attempt], _R],
+        fn: Callable[[Attempt], _T],
         policy: RetryPolicy | None = None,
         *,
         before_attempt: Callable[[Attempt], int] | None = None,
@@ -1234,10 +1206,10 @@ class RetryTemplate(Generic[_T]):
         backoff: BackoffStrategy | None = None,
         giveup: Callable[[AttemptOutcome], object | None] | None = None,
         after_attempt: Callable[[AttemptOutcome], None] | None = None,
-        on_exhaustion: Callable[[AttemptOutcome], _R] | None = None,
+        on_exhaustion: Callable[[AttemptOutcome], _T] = on_exhaustion_raise,
         log: logging.Logger | None = None,  # pass NO_LOGGER to override template logger and disable logging for this call
         call_context: object = None,  # pass NO_CALL_CONTEXT to override template context and disable context for this call
-    ) -> _R:
+    ) -> _T:
         """Invokes ``fn`` via the call_with_retries() retry loop using the stored or overridden params; thread-safe.
 
         Example Usage: result: str = retry_template.call_with_retries(fn=...)
@@ -1251,14 +1223,12 @@ class RetryTemplate(Generic[_T]):
             backoff=self.backoff if backoff is None else backoff,
             giveup=self.giveup if giveup is None else giveup,
             after_attempt=self.after_attempt if after_attempt is None else after_attempt,
-            on_exhaustion=(
-                cast(Callable[[AttemptOutcome], _R], self.on_exhaustion) if on_exhaustion is None else on_exhaustion
-            ),
+            on_exhaustion=on_exhaustion,
             log=None if log is NO_LOGGER else self.log if log is None else log,
             call_context=None if ctx is NO_CALL_CONTEXT else self.call_context if ctx is None else ctx,
         )
 
-    def wraps(self, fn: Callable[_P, _R]) -> Callable[_P, _R]:
+    def wraps(self, fn: Callable[_P, _T]) -> Callable[_P, _T]:
         """Returns a wrapper function that forwards all arguments to ``fn`` and retries it using this template; thread-safe.
 
         Example Usage:
@@ -1269,7 +1239,7 @@ class RetryTemplate(Generic[_T]):
         """
 
         @functools.wraps(fn)
-        def wrapped(*args: _P.args, **kwargs: _P.kwargs) -> _R:
+        def wrapped(*args: _P.args, **kwargs: _P.kwargs) -> _T:
             return self.call_with_retries(fn=lambda _attempt: fn(*args, **kwargs))
 
         return wrapped
@@ -1278,51 +1248,31 @@ class RetryTemplate(Generic[_T]):
 #############################################################################
 @dataclass(frozen=True, **_KW_ONLY)
 @final
-class AsyncRetryTemplate(Generic[_T]):
+class AsyncRetryTemplate:
     """Async version of ``RetryTemplate`` with the same semantics except it awaits ``fn``, awaitable ``before_attempt`` /
     ``after_attempt`` / ``on_fn_exit.callback`` / ``on_exhaustion`` / ``giveup`` results and non-blocking sleep. Note that
     ``backoff`` and ``RetryTiming.is_terminated`` are not async as they are intentionally fast **synchronous** decisions;
     they must not block."""
 
-    fn: Callable[[Attempt], Awaitable[_T]] = _fn_not_implemented  # set this to make the RetryTemplate object itself callable
     policy: RetryPolicy = RetryPolicy()  # specifies how ``RetryableError`` shall be retried
     before_attempt: Callable[[Attempt], int | Awaitable[int]] = before_attempt_noop  # e.g. rate limiting/backpressure
     on_fn_exit: FnExitObserver[Awaitable[None] | None] = _NO_FN_EXITOBSERVER  # observe actual fn exit (return or exception)
     backoff: BackoffStrategy = full_jitter_backoff_strategy  # computes delay time before next retry attempt, after failure
     giveup: Callable[[AttemptOutcome], object | Awaitable[object]] = no_giveup  # custom stop condition, e.g. a time limit
     after_attempt: Callable[[AttemptOutcome], Awaitable[None] | None] = after_attempt_log_failure  # e.g. metrics/logging
-    on_exhaustion: Callable[[AttemptOutcome], _T | Awaitable[_T]] = on_exhaustion_raise  # raise or return fallback value
     log: logging.Logger | None = None  # set this to ``None`` to disable logging
     call_context: object = dataclasses.field(default=None, repr=False, compare=False)  # passed to all callbacks via Attempt
 
-    def copy(self, **override_kwargs: Any) -> AsyncRetryTemplate[_T]:
+    def copy(self, **override_kwargs: Any) -> AsyncRetryTemplate:
         """Creates a new object copying an existing one with the specified fields overridden for customization; thread-safe.
 
         Example usage: retry_template.copy(policy=policy.copy(max_delay_secs=2, timeout_secs=10), log=None)
         """
         return dataclasses.replace(self, **override_kwargs)
 
-    async def __call__(self) -> _T:
-        """Invokes ``self.fn`` via the call_with_retries_async() retry loop using the stored parameters; thread-safe.
-
-        Example Usage: result: str = await retry_template.copy(fn=...)()
-        """
-        return await call_with_retries_async(
-            fn=self.fn,
-            policy=self.policy,
-            before_attempt=self.before_attempt,
-            on_fn_exit=self.on_fn_exit,
-            backoff=self.backoff,
-            giveup=self.giveup,
-            after_attempt=self.after_attempt,
-            on_exhaustion=self.on_exhaustion,
-            log=self.log,
-            call_context=self.call_context,
-        )
-
     async def call_with_retries(
         self,
-        fn: Callable[[Attempt], Awaitable[_R]],
+        fn: Callable[[Attempt], Awaitable[_T]],
         policy: RetryPolicy | None = None,
         *,
         before_attempt: Callable[[Attempt], int | Awaitable[int]] | None = None,
@@ -1330,10 +1280,10 @@ class AsyncRetryTemplate(Generic[_T]):
         backoff: BackoffStrategy | None = None,
         giveup: Callable[[AttemptOutcome], object | Awaitable[object]] | None = None,
         after_attempt: Callable[[AttemptOutcome], Awaitable[None] | None] | None = None,
-        on_exhaustion: Callable[[AttemptOutcome], _R | Awaitable[_R]] | None = None,
+        on_exhaustion: Callable[[AttemptOutcome], _T | Awaitable[_T]] = on_exhaustion_raise,
         log: logging.Logger | None = None,  # pass NO_LOGGER to override template logger and disable logging for this call
         call_context: object = None,  # pass NO_CALL_CONTEXT to override template context and disable context for this call
-    ) -> _R:
+    ) -> _T:
         """Invokes ``fn`` via the call_with_retries_async() retry loop using the stored or overridden params; thread-safe.
 
         Example Usage: result: str = await retry_template.call_with_retries(fn=...)
@@ -1347,16 +1297,12 @@ class AsyncRetryTemplate(Generic[_T]):
             backoff=self.backoff if backoff is None else backoff,
             giveup=self.giveup if giveup is None else giveup,
             after_attempt=self.after_attempt if after_attempt is None else after_attempt,
-            on_exhaustion=(
-                cast(Callable[[AttemptOutcome], Union[_R, Awaitable[_R]]], self.on_exhaustion)
-                if on_exhaustion is None
-                else on_exhaustion
-            ),
+            on_exhaustion=on_exhaustion,
             log=None if log is NO_LOGGER else self.log if log is None else log,
             call_context=None if ctx is NO_CALL_CONTEXT else self.call_context if ctx is None else ctx,
         )
 
-    def wraps(self, fn: Callable[_P, Awaitable[_R]]) -> Callable[_P, Coroutine[Any, Any, _R]]:
+    def wraps(self, fn: Callable[_P, Awaitable[_T]]) -> Callable[_P, Coroutine[Any, Any, _T]]:
         """Returns a wrapper function that forwards all arguments to ``fn`` and retries it using this template; thread-safe.
 
         Example Usage:
@@ -1367,7 +1313,7 @@ class AsyncRetryTemplate(Generic[_T]):
         """
 
         @functools.wraps(fn)
-        async def wrapped_async(*args: _P.args, **kwargs: _P.kwargs) -> _R:
+        async def wrapped_async(*args: _P.args, **kwargs: _P.kwargs) -> _T:
             return await self.call_with_retries(fn=lambda _attempt: fn(*args, **kwargs))
 
         return wrapped_async

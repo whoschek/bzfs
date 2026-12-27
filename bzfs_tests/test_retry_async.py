@@ -1068,15 +1068,14 @@ class TestAsyncCallWithRetries(unittest.IsolatedAsyncioTestCase):
         async def observe(outcome: AttemptOutcome) -> None:
             exits.append(outcome)
 
-        template: AsyncRetryTemplate[None] = AsyncRetryTemplate(
-            fn=fn,
+        template = AsyncRetryTemplate(
             policy=RetryPolicy(max_attempts=2, timing=RetryTiming(sleep_async=sleep)),
             on_fn_exit=FnExitObserver(callback=observe),
             backoff=backoff,
             after_attempt=after_attempt,
         )
         with self.assertRaises(asyncio.CancelledError):
-            await template()
+            await template.call_with_retries(fn)
         self.assertEqual([], exits)
 
         observer = FnExitObserver(callback=observe, exceptions=(asyncio.CancelledError,))
@@ -1090,7 +1089,7 @@ class TestAsyncCallWithRetries(unittest.IsolatedAsyncioTestCase):
         after_attempt.assert_not_called()
 
     async def test_retry_template_call_with_retries_async(self) -> None:
-        """Ensures RetryTemplate.call_with_retries_async() runs with template defaults and log overrides."""
+        """Ensures AsyncRetryTemplate.call_with_retries() runs with template defaults and log overrides."""
         calls: list[int] = []
         before_attempt_calls: list[int] = []
         outcomes: list[AttemptOutcome] = []
@@ -1106,7 +1105,7 @@ class TestAsyncCallWithRetries(unittest.IsolatedAsyncioTestCase):
         def after_attempt(outcome: AttemptOutcome) -> None:
             outcomes.append(outcome)
 
-        template: AsyncRetryTemplate[str] = AsyncRetryTemplate(
+        template = AsyncRetryTemplate(
             policy=retry_policy,
             before_attempt=before_attempt,
             after_attempt=after_attempt,
@@ -1297,8 +1296,7 @@ class TestAsyncRetryTemplateCall(unittest.IsolatedAsyncioTestCase):
         denied = PermissionError("denied")
         invalid = ValueError("invalid")
         other = TypeError()
-        template: AsyncRetryTemplate[None] = AsyncRetryTemplate(
-            fn=AsyncMock(side_effect=invalid),
+        template = AsyncRetryTemplate(
             policy=RetryPolicy(max_attempts=2, max_delay_secs=0),
             on_fn_exit=FnExitObserver(callback=default.append),
             after_attempt=attempts.append,
@@ -1311,7 +1309,7 @@ class TestAsyncRetryTemplateCall(unittest.IsolatedAsyncioTestCase):
             self.assertIs(error, cm.exception)
             fn.assert_awaited_once()
         with self.assertRaises(ValueError):
-            await template()
+            await template.call_with_retries(AsyncMock(side_effect=invalid))
         await template.call_with_retries(AsyncMock(return_value="ok"))
         self.assertEqual([denied], [outcome.result for outcome in selected])
         self.assertEqual([denied, invalid, other, invalid, "ok"], [outcome.result for outcome in attempts])
@@ -1329,7 +1327,7 @@ class TestAsyncRetryTemplateCall(unittest.IsolatedAsyncioTestCase):
                 raise RetryableError("transient")
             return attempt.call_context
 
-        template: AsyncRetryTemplate[object] = AsyncRetryTemplate(
+        template = AsyncRetryTemplate(
             policy=RetryPolicy(max_attempts=2, max_delay_secs=0),
             call_context="replicate",
             after_attempt=lambda outcome: seen.append(outcome.attempt.call_context),
@@ -1339,15 +1337,8 @@ class TestAsyncRetryTemplateCall(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(await template.call_with_retries(fn, call_context=NO_CALL_CONTEXT))
         self.assertEqual("replicate", await template.call_with_retries(fn))
 
-    async def test_default_fn_raises_not_implemented_error(self) -> None:
-        """Ensures the default async template callable requires an explicit fn."""
-        template: AsyncRetryTemplate = AsyncRetryTemplate()
-        with self.assertRaises(NotImplementedError) as ctx:
-            await template()
-        self.assertEqual("Provide fn when calling RetryTemplate", str(ctx.exception))
-
-    async def test_retry_template_is_callable_and_runs(self) -> None:
-        """Ensures AsyncRetryTemplate.__call__() retries using its stored parameters."""
+    async def test_reuse_template_across_result_types(self) -> None:
+        """A closure binds a deferred operation while the template remains reusable for other result types."""
         calls: list[int] = []
 
         async def fn(attempt: Attempt) -> str:
@@ -1368,42 +1359,23 @@ class TestAsyncRetryTemplateCall(unittest.IsolatedAsyncioTestCase):
         async def after_attempt(outcome: AttemptOutcome) -> None:
             after_attempts.append(outcome.is_success)
 
-        template: AsyncRetryTemplate[str] = AsyncRetryTemplate(
-            fn=fn,
-            policy=retry_policy,
-            after_attempt=after_attempt,
-            log=None,
-        )
+        template = AsyncRetryTemplate(policy=retry_policy, after_attempt=after_attempt)
 
-        self.assertTrue(callable(template))
-        self.assertEqual("ok", await template())
+        async def run() -> str:
+            return await template.call_with_retries(fn)
+
+        self.assertEqual("ok", await run())
         self.assertEqual([1, 2], calls)
         self.assertEqual([False, True], after_attempts)
 
-        retrying: AsyncRetryTemplate = AsyncRetryTemplate(policy=retry_policy, after_attempt=after_attempt, log=None)
+        async def number(attempt: Attempt) -> int:
+            return attempt.number
 
-        async def _fn(attempt: Attempt) -> str:
-            return "hello"
+        count: int = await template.call_with_retries(number, policy=None)
+        self.assertEqual(1, count)
+        self.assertEqual(1, await template.call_with_retries(number, policy=retry_policy))
 
-        actual1: str = await retrying.copy(fn=_fn)()
-        self.assertEqual("hello", actual1)
-
-        actual2: str = await retrying.call_with_retries(_fn)
-        self.assertEqual("hello", actual2)
-
-        actual3: str = await retrying.call_with_retries(_fn, policy=retrying.policy)
-        self.assertEqual("hello", actual3)
-
-        actual4: str = await retrying.call_with_retries(_fn, policy=None)
-        self.assertEqual("hello", actual4)
-
-        actual5: str = await retrying.call_with_retries(lambda attempt: _fn(attempt), log=NO_LOGGER)
-        self.assertEqual("hello", actual5)
-
-        self.assertIsNotNone(str(retrying))
-        self.assertNotEqual("", str(retrying))
-
-    async def test_retry_template_awaits_async_on_exhaustion(self) -> None:
+    async def test_on_exhaustion_is_per_call(self) -> None:
         """Ensures AsyncRetryTemplate awaits an async on_exhaustion callback."""
         calls: list[int] = []
         outcomes: list[AttemptOutcome] = []
@@ -1417,19 +1389,19 @@ class TestAsyncRetryTemplateCall(unittest.IsolatedAsyncioTestCase):
             outcomes.append(outcome)
             return "fallback"
 
-        template: AsyncRetryTemplate[str] = AsyncRetryTemplate(
-            fn=fn,
-            policy=RetryPolicy.no_retries(),
-            on_exhaustion=on_exhaustion,
-            log=None,
-        )
+        template = AsyncRetryTemplate(policy=RetryPolicy.no_retries())
+        self.assertFalse(callable(template))
+        self.assertFalse(hasattr(template, "fn"))
+        self.assertFalse(hasattr(template, "on_exhaustion"))
 
-        self.assertEqual("fallback", await template())
-        self.assertEqual("fallback", await template.call_with_retries(fn))
+        result: str = await template.call_with_retries(fn, on_exhaustion=on_exhaustion)
+        self.assertEqual("fallback", result)
+        with self.assertRaisesRegex(ValueError, "boom"):
+            await template.call_with_retries(fn)
         self.assertEqual([1, 1], calls)
-        self.assertEqual(2, len(outcomes))
+        self.assertEqual(1, len(outcomes))
         self.assertTrue(all(outcome.is_exhausted for outcome in outcomes))
-        self.assertEqual([1, 1], [outcome.attempt.number for outcome in outcomes])
+        self.assertEqual([1], [outcome.attempt.number for outcome in outcomes])
 
 
 #############################################################################
@@ -1514,7 +1486,7 @@ class TestAsyncRetryTemplateWraps(unittest.IsolatedAsyncioTestCase):
             max_delay_secs=0,
             timeout_secs=1,
         )
-        template: AsyncRetryTemplate[int] = AsyncRetryTemplate(policy=retry_policy, log=None)
+        template = AsyncRetryTemplate(policy=retry_policy, log=None)
         wrapped: Callable[[int], Awaitable[int]] = template.wraps(MyAsyncCallable())
 
         actual: int = await wrapped(5)

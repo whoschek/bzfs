@@ -319,7 +319,7 @@ class Job:
         with xfinally(self.subprocesses.terminate_process_subtrees):
             self.shutdown()
 
-    def _retry_template(self) -> RetryTemplate[bool]:
+    def _retry_template(self) -> RetryTemplate:
         p = self.params
         return RetryTemplate(policy=p.retry_policy.copy(timing=self.retry_timing), log=p.log)
 

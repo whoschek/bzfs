@@ -75,7 +75,7 @@ def process_datasets_in_parallel_and_fault_tolerant(
     task_name: str = "Task",
     enable_barriers: bool | None = None,  # for testing only; None means 'auto-detect'
     append_exception: Callable[[BaseException, str, str], None] = lambda ex, task, dataset: None,  # called on nonfatal error
-    retry_template: RetryTemplate[bool] = RetryTemplate[bool]().copy(policy=RetryPolicy.no_retries()),  # noqa: B008
+    retry_template: RetryTemplate = RetryTemplate(policy=RetryPolicy.no_retries()),  # noqa: B008
     dry_run: bool = False,
     is_test_mode: bool = False,
 ) -> bool:  # returns True if any dataset processing failed, False if all succeeded

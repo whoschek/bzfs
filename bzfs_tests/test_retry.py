@@ -18,6 +18,7 @@ from __future__ import (
     annotations,
 )
 import argparse
+import functools
 import logging
 import pickle
 import random
@@ -1453,15 +1454,14 @@ class TestCallWithRetries(unittest.TestCase):
         sleep = MagicMock()
         after_attempt = MagicMock()
 
-        template: RetryTemplate[None] = RetryTemplate(
-            fn=fn,
+        template = RetryTemplate(
             policy=RetryPolicy(max_attempts=2, timing=RetryTiming(sleep=sleep)),
             on_fn_exit=FnExitObserver(callback=exits.append),
             backoff=backoff,
             after_attempt=after_attempt,
         )
         with self.assertRaises(KeyboardInterrupt):
-            template()
+            template.call_with_retries(fn)
         self.assertEqual([], exits)
 
         observer = FnExitObserver(callback=exits.append, exceptions=(KeyboardInterrupt,))
@@ -2088,8 +2088,7 @@ class TestRetryTemplateCall(unittest.TestCase):
         denied = PermissionError("denied")
         invalid = ValueError("invalid")
         other = TypeError()
-        template: RetryTemplate[None] = RetryTemplate(
-            fn=MagicMock(side_effect=invalid),
+        template = RetryTemplate(
             policy=RetryPolicy(max_attempts=2, max_delay_secs=0),
             on_fn_exit=FnExitObserver(callback=default.append),
             after_attempt=attempts.append,
@@ -2102,7 +2101,7 @@ class TestRetryTemplateCall(unittest.TestCase):
             self.assertIs(error, cm.exception)
             fn.assert_called_once()
         with self.assertRaises(ValueError):
-            template()
+            template.call_with_retries(MagicMock(side_effect=invalid))
         template.call_with_retries(MagicMock(return_value="ok"))
         self.assertEqual([denied], [outcome.result for outcome in selected])
         self.assertEqual([denied, invalid, other, invalid, "ok"], [outcome.result for outcome in attempts])
@@ -2120,7 +2119,7 @@ class TestRetryTemplateCall(unittest.TestCase):
                 raise RetryableError("transient")
             return attempt.call_context
 
-        template: RetryTemplate[object] = RetryTemplate(
+        template = RetryTemplate(
             policy=RetryPolicy(max_attempts=2, max_delay_secs=0),
             call_context="replicate",
             after_attempt=lambda outcome: seen.append(outcome.attempt.call_context),
@@ -2130,14 +2129,8 @@ class TestRetryTemplateCall(unittest.TestCase):
         self.assertIsNone(template.call_with_retries(fn, call_context=NO_CALL_CONTEXT))
         self.assertEqual("replicate", template.call_with_retries(fn))
 
-    def test_default_fn_raises_not_implemented_error(self) -> None:
-        template: RetryTemplate = RetryTemplate()
-        with self.assertRaises(NotImplementedError) as ctx:
-            template()
-        self.assertEqual("Provide fn when calling RetryTemplate", str(ctx.exception))
-
-    def test_retry_template_is_callable_and_runs(self) -> None:
-        """Ensures RetryTemplate instances are callable and execute call_with_retries() with their own parameters."""
+    def test_reuse_template_across_result_types(self) -> None:
+        """A partial binds a deferred operation while the template remains reusable for other result types."""
         calls: list[int] = []
 
         def fn(attempt: Attempt) -> str:
@@ -2154,35 +2147,17 @@ class TestRetryTemplateCall(unittest.TestCase):
         def after_attempt(outcome: AttemptOutcome) -> None:
             after_attempts.append(outcome.is_success)
 
-        template: RetryTemplate[str] = RetryTemplate(fn=fn, policy=retry_policy, after_attempt=after_attempt, log=None)
+        template = RetryTemplate(policy=retry_policy, after_attempt=after_attempt)
+        run: Callable[[], str] = functools.partial(template.call_with_retries, fn)
 
-        self.assertTrue(callable(template))
-        self.assertEqual("ok", template())
+        self.assertEqual([], calls)
+        self.assertEqual("ok", run())
         self.assertEqual([1, 2], calls)
         self.assertEqual([False, True], after_attempts)
 
-        retrying: RetryTemplate = RetryTemplate(policy=retry_policy, after_attempt=after_attempt, log=None)
-
-        def _fn(attempt: Attempt) -> str:
-            return "hello"
-
-        actual1: str = retrying.copy(fn=_fn)()
-        self.assertEqual("hello", actual1)
-
-        actual2: str = retrying.call_with_retries(_fn)
-        self.assertEqual("hello", actual2)
-
-        actual3: str = retrying.call_with_retries(_fn, policy=retrying.policy)
-        self.assertEqual("hello", actual3)
-
-        actual4: str = retrying.call_with_retries(_fn, policy=None)
-        self.assertEqual("hello", actual4)
-
-        actual5: str = retrying.call_with_retries(lambda attempt: "hello", log=NO_LOGGER)
-        self.assertEqual("hello", actual5)
-
-        self.assertIsNotNone(str(retrying))
-        self.assertNotEqual("", str(retrying))
+        count: int = template.call_with_retries(lambda attempt: attempt.number, policy=None)
+        self.assertEqual(1, count)
+        self.assertIsNone(template.call_with_retries(lambda attempt: attempt.log, policy=retry_policy, log=NO_LOGGER))
 
 
 #############################################################################
