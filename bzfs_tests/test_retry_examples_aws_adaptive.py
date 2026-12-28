@@ -749,12 +749,12 @@ class TestAwsAdaptiveThrottler(unittest.TestCase):
 
     def test_immediate_first_retry_still_advances_exponent(self) -> None:
         """After an immediate first retry, the second retry still uses the doubled 100 ms window."""
-        clock = _FakeClock(0.5)
+        clock = _FakeClock(0.0, 0.5)
         client = AwsAdaptiveThrottler(policy=_AWS_RETRY_POLICY.copy(timing=clock.timing))
 
         def send(attempt: Attempt) -> int:
             if attempt.number < 3:
-                raise RetryableError(retry_immediately_once=attempt.number == 1)
+                raise RetryableError()
             return attempt.number
 
         self.assertEqual(3, client.call_with_retries(send))

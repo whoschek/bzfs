@@ -57,6 +57,7 @@ from bzfs_main.util.retry import (
     call_with_retries_async,
     multi_after_attempt_async,
     raise_retryable_error_from,
+    retry_immediately_once_backoff_strategy,
 )
 
 
@@ -193,6 +194,14 @@ class TestAsyncCallWithRetries(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(3, events[2].attempt.number)
         self.assertEqual(0, events[2].sleep_nanos)
 
+    async def test_call_with_retries_async_ignores_immediate_retry_by_default(self) -> None:
+        """A request for an immediate retry must preserve the configured async backoff by default."""
+        fn = AsyncMock(side_effect=[RetryableError(retry_immediately_once=True), "ok"])
+        sleep = AsyncMock()
+        policy = RetryPolicy(max_attempts=2, min_delay_secs=1, timing=RetryTiming(sleep_async=sleep))
+        self.assertEqual("ok", await call_with_retries_async(fn, policy))
+        sleep.assert_awaited_once_with(1_000_000_000, fn.await_args_list[0].args[0])
+
     async def test_call_with_retries_async_retry_immediately_once_skips_backoff_and_sleeps_zero(self) -> None:
         backoff_strategy = MagicMock(return_value=(11, 0))
         mock_sleep_async = AsyncMock()
@@ -207,7 +216,10 @@ class TestAsyncCallWithRetries(unittest.IsolatedAsyncioTestCase):
             return "ok"
 
         actual = await call_with_retries_async(
-            fn, policy=retry_policy, backoff=backoff_strategy, after_attempt=events.append
+            fn,
+            policy=retry_policy,
+            backoff=retry_immediately_once_backoff_strategy(backoff_strategy),
+            after_attempt=events.append,
         )
 
         self.assertEqual("ok", actual)

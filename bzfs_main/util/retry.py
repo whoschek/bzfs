@@ -69,6 +69,8 @@ Expert Configuration:
 ---------------------
 - Supply a ``backoff(BackoffContext)`` callback to plug in a custom backoff algorithm (e.g., decorrelated-jitter or
   retry-after HTTP 429). The default is full-jitter exponential backoff with cap (aka industry standard).
+- Use ``backoff=retry_immediately_once_backoff_strategy(full_jitter_backoff_strategy)`` to honor an immediate retry requested
+  by ``RetryableError(retry_immediately_once=True)`` on the first attempt.
 - Supply a ``before_attempt(Attempt)`` callback for optional rate limiting or other forms of internal backpressure.
 - Use a fresh Python closure per call_with_retries() invocation to carry domain-specific state between attempts, e.g., when
   switching endpoints or resuming from an offset.
@@ -208,6 +210,19 @@ def full_jitter_backoff_strategy(context: BackoffContext) -> tuple[int, int]:
     curr_max_delay_nanos = round(curr_max_delay_nanos * policy.exponential_base)  # exponential backoff
     curr_max_delay_nanos = min(curr_max_delay_nanos, policy.max_delay_nanos)  # ... with cap for next attempt
     return sleep_nanos, curr_max_delay_nanos
+
+
+def retry_immediately_once_backoff_strategy(delegate: BackoffStrategy = full_jitter_backoff_strategy) -> BackoffStrategy:
+    """``backoff`` callback for call_with_retries() that skips backoff when the first attempt raises
+    ``RetryableError(retry_immediately_once=True)``, otherwise delegates to the other strategy."""
+
+    def _strategy(context: BackoffContext) -> tuple[int, int]:
+        if context.attempt.number == 1 and context.retryable_error.retry_immediately_once:
+            # retry once immediately without backoff, e.g. because the cause of the failure has already been fixed
+            return 0, context.curr_max_delay_nanos
+        return delegate(context)
+
+    return _strategy
 
 
 def no_giveup(outcome: AttemptOutcome) -> object | None:
@@ -402,8 +417,6 @@ def call_with_retries(
             if attempt_number < policy.max_attempts and elapsed_nanos < policy.timeout_nanos:
                 if policy.max_delay_nanos == 0 and backoff is full_jitter_backoff_strategy:
                     pass  # perf: e.g. spin-before-block
-                elif attempt_number == 1 and retryable_error.retry_immediately_once:
-                    pass  # retry once immediately without backoff, e.g. because the cause of failure has already been fixed
                 else:  # jitter: default backoff strategy picks random sleep_nanos in [min_delay_nanos, curr_max_delay_nanos]
                     rng = timing.rng() if rng is None else rng
                     sleep_nanos, curr_max_delay_nanos = backoff(  # compute delay before next retry attempt
@@ -504,8 +517,6 @@ async def call_with_retries_async(
             if attempt_number < policy.max_attempts and elapsed_nanos < policy.timeout_nanos:
                 if policy.max_delay_nanos == 0 and backoff is full_jitter_backoff_strategy:
                     pass  # perf: e.g. spin-before-block
-                elif attempt_number == 1 and retryable_error.retry_immediately_once:
-                    pass  # retry once immediately without backoff, e.g. because the cause of failure has already been fixed
                 else:  # jitter: default backoff strategy picks random sleep_nanos in [min_delay_nanos, curr_max_delay_nanos]
                     rng = timing.rng() if rng is None else rng
                     sleep_nanos, curr_max_delay_nanos = backoff(  # compute delay before next retry attempt
@@ -672,7 +683,7 @@ class RetryableError(Exception):
         self,
         *exc_args: object,  # optional args passed into super().__init__()
         display_msg: object = None,  # for logging
-        retry_immediately_once: bool = False,  # retry once immediately without backoff, e.g. cause of failure has been fixed
+        retry_immediately_once: bool = False,  # hint for retry_immediately_once_backoff_strategy
         category: object = None,  # optional classification e.g. "CONCURRENCY", "SERVER_ISSUE", "THROTTLING", "TRANSIENT" ...
         attachment: object = None,  # optional domain specific info
     ) -> None:

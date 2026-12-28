@@ -166,6 +166,8 @@ from bzfs_main.util.retry import (
     RetryTemplate,
     RetryTerminationError,
     RetryTiming,
+    full_jitter_backoff_strategy,
+    retry_immediately_once_backoff_strategy,
 )
 from bzfs_main.util.utils import (
     DESCENDANTS_RE_SUFFIX,
@@ -321,7 +323,11 @@ class Job:
 
     def _retry_template(self) -> RetryTemplate:
         p = self.params
-        return RetryTemplate(policy=p.retry_policy.copy(timing=self.retry_timing), log=p.log)
+        return RetryTemplate(
+            policy=p.retry_policy.copy(timing=self.retry_timing),
+            backoff=retry_immediately_once_backoff_strategy(full_jitter_backoff_strategy),
+            log=p.log,
+        )
 
     def run_main(self, args: argparse.Namespace, sys_argv: list[str] | None = None, log: Logger | None = None) -> None:
         """Parses CLI arguments, sets up logging, and executes main job loop."""

@@ -67,6 +67,7 @@ from bzfs_main.util.retry import (
     multi_after_attempt,
     no_giveup,
     on_exhaustion_raise,
+    retry_immediately_once_backoff_strategy,
 )
 
 
@@ -333,6 +334,14 @@ class TestCallWithRetries(unittest.TestCase):
         self.assertEqual([1, 2, 3], calls)
         self.assertEqual(0, len(mock_log.log.call_args_list))
 
+    def test_call_with_retries_ignores_immediate_retry_by_default(self) -> None:
+        """A request for an immediate retry must preserve the configured backoff by default."""
+        fn = MagicMock(side_effect=[RetryableError(retry_immediately_once=True), "ok"])
+        sleep = MagicMock()
+        policy = RetryPolicy(max_attempts=2, min_delay_secs=1, timing=RetryTiming(sleep=sleep))
+        self.assertEqual("ok", call_with_retries(fn, policy))
+        sleep.assert_called_once_with(1_000_000_000, fn.call_args_list[0].args[0])
+
     def test_call_with_retries_retry_immediately_once_skips_backoff_and_sleeps_zero(self) -> None:
         """Ensures retry_immediately_once skips backoff and invokes sleep() with zero nanos once."""
         backoff_strategy = MagicMock(return_value=(11, 0))
@@ -347,7 +356,12 @@ class TestCallWithRetries(unittest.TestCase):
                 raise RetryableError("fail", retry_immediately_once=True) from ValueError("boom")
             return "ok"
 
-        actual = call_with_retries(fn, policy=retry_policy, backoff=backoff_strategy, after_attempt=events.append)
+        actual = call_with_retries(
+            fn,
+            policy=retry_policy,
+            backoff=retry_immediately_once_backoff_strategy(backoff_strategy),
+            after_attempt=events.append,
+        )
 
         self.assertEqual("ok", actual)
         self.assertEqual([1, 2, 3], calls)
@@ -359,6 +373,7 @@ class TestCallWithRetries(unittest.TestCase):
         self.assertEqual([call(0, events[0].attempt), call(11, events[1].attempt)], mock_sleep.call_args_list)
         backoff_strategy.assert_called_once()
         self.assertIs(events[1].attempt, backoff_strategy.call_args.args[0].attempt)
+        self.assertEqual(retry_policy.initial_max_delay_nanos, backoff_strategy.call_args.args[0].curr_max_delay_nanos)
 
     def test_call_with_retries_log_none(self) -> None:
         """Ensures call_with_retries works when log is None."""

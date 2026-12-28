@@ -1033,6 +1033,19 @@ class TestArgumentParser(AbstractTestCase):
                     job.run_ssh_command_with_retries(job.params.src, cmd=["zfs", "list"])
                 self.assertEqual(attempts, run.call_count)
 
+    def test_job_retries_immediately_only_once(self) -> None:
+        """A fixed one-second delay makes it easy to see that only the first retry skips backoff."""
+        flags = ["--retries=2", "--retry-min-sleep-secs=1", "--retry-max-sleep-secs=1"]
+        job = bzfs.Job()
+        job.params = self.make_params(self.argparser_parse_args(["src", "dst", *flags]))
+        errors = [RetryableError(retry_immediately_once=True) for _ in range(2)]
+        with (
+            patch.object(job, "run_ssh_command", side_effect=[*errors, "ok"]),
+            patch.object(job.termination_event, "wait") as wait,
+        ):
+            self.assertEqual("ok", job.run_ssh_command_with_retries(job.params.src, cmd=["zfs", "list"]))
+        self.assertEqual([0, 1], [call.args[0] for call in wait.call_args_list])
+
     def test_retry_policy_timing_options(self) -> None:
         """Check that the CLI passes its own defaults and explicit timing options through to the retry policy."""
         parser = bzfs.argument_parser()

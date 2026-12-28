@@ -120,7 +120,6 @@ class GrpcThrottler:
 
         For nonnegative grpc-retry-pushback-ms, raise RetryableError(attachment=pushback_ms) with the parsed integer.
         The next retry waits exactly that many milliseconds, then exponential backoff resets.
-        Setting retry_immediately_once=True bypasses server pushback on the first retry.
 
         By default, server pushback can delay a retry past policy.timeout_secs. Pass
         giveup=giveup_if_backoff_exceeds_deadline to skip retries scheduled at or after the deadline.
