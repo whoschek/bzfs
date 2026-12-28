@@ -217,7 +217,7 @@ def full_jitter_backoff_strategy(context: BackoffContext) -> tuple[int, int]:
 
 
 def retry_immediately_once_backoff_strategy(delegate: BackoffStrategy = full_jitter_backoff_strategy) -> BackoffStrategy:
-    """``backoff`` callback for call_with_retries() that skips backoff when the first attempt raises
+    """Returns a ``backoff`` callback for call_with_retries() that skips backoff when the first attempt raises
     ``RetryableError(retry_immediately_once=True)``, otherwise delegates to the other strategy."""
 
     def _strategy(context: BackoffContext) -> tuple[int, int]:
@@ -331,7 +331,7 @@ class FnExitObserver(Generic[_R_co]):
     callback: Callable[[AttemptOutcome], _R_co]
     """This callback runs before any retry decision and before calls to ``after_attempt()`` or ``on_exhaustion()``.
     The outcome has ``sleep_nanos=0``, ``is_exhausted=False``, ``is_terminated=False``, and ``giveup_reason=None``.
-    Any exception raised by ``callback`` propagates immediately without any retry and can mask the original exception."""
+    Any exception raised by ``callback`` propagates as-is without any retry and can mask the original exception."""
 
     exceptions: tuple[type[BaseException], ...] = (Exception,)
     """Additional exceptions to observe, e.g. permanent or unexpected exceptions.
@@ -381,11 +381,11 @@ def call_with_retries(
     On the exhaustion path, ``on_exhaustion`` will be called exactly once (after the final after_attempt). The default
     implementation raises as described above; custom ``on_exhaustion`` impls may return a fallback value instead of an error.
     """
-    rng: random.Random | None = None
     attempt_number: int = 1
     idle_nanos: int = 0
     curr_max_delay_nanos: int = policy.initial_max_delay_nanos
-    ctx = call_context
+    rng: random.Random | None = None
+    ctx: object = call_context
     timing: RetryTiming = policy.timing
     sleep: Callable[[int, Attempt], None] = timing.sleep
     monotonic_ns: Callable[[], int] = timing.monotonic_ns
@@ -481,11 +481,11 @@ async def call_with_retries_async(
     ``after_attempt`` / ``on_fn_exit.callback`` / ``on_exhaustion`` / ``giveup`` results and non-blocking sleep. Note that
     ``backoff`` and ``RetryTiming.is_terminated`` are not async as they are intentionally fast **synchronous** decisions;
     they must not block."""
-    rng: random.Random | None = None
     attempt_number: int = 1
     idle_nanos: int = 0
     curr_max_delay_nanos: int = policy.initial_max_delay_nanos
-    ctx = call_context
+    rng: random.Random | None = None
+    ctx: object = call_context
     timing: RetryTiming = policy.timing
     sleep: Callable[[int, Attempt], Awaitable[None]] = timing.sleep_async
     monotonic_ns: Callable[[], int] = timing.monotonic_ns
@@ -681,7 +681,8 @@ def all_giveup_async(
 #############################################################################
 class RetryableError(Exception):
     """Indicates that the task that caused the underlying exception can be retried and might eventually succeed;
-    ``call_with_retries()`` will pass this exception to callbacks via ``AttemptOutcome.result``; can be subclassed."""
+    ``call_with_retries()`` will pass this exception to callbacks, e.g. via ``AttemptOutcome.result``; can be subclassed.
+    Treat this exception as read-only in all such callbacks and thereafter."""
 
     def __init__(
         self,
