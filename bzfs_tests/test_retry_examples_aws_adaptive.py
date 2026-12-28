@@ -82,11 +82,13 @@ class _AwsCubicRateLimiter:
     """Measure the response rate before throttling starts so the first limit reflects actual traffic.
 
     After the first throttled response, CUBIC adjusts the token refill rate as requests finish. Rate measurements, refills
-    and deadlines all use the retry policy's monotonic clock.
+    and deadlines all use the retry policy's monotonic clock. To notice faster refills, each waiter requests at most
+    100 ms of sleep before checking the bucket again.
     """
 
     _BETA: Final[float] = 0.7
     _SCALE: Final[float] = 0.4
+    _MAX_TOKEN_SLEEP_NANOS: Final[int] = 100_000_000  # 100ms
 
     def __init__(self, timing: RetryTiming) -> None:
         self._timing: Final[RetryTiming] = timing
@@ -145,11 +147,14 @@ class _AwsCubicRateLimiter:
                 and current_time_nanos + delay_nanos >= attempt.call_start_time_nanos + attempt.policy.timeout_nanos
             ):
                 raise TimeoutError("AWS retry missed its send deadline")
-            if delay_nanos == 0 and self._is_rate_limiting_active:
+            if delay_nanos > 0:
+                # Bound only the sleep. The full token delay determines whether the retry can meet its deadline.
+                return min(delay_nanos, self._MAX_TOKEN_SLEEP_NANOS)
+            if self._is_rate_limiting_active:
                 # A later failure in timing.on_before_attempt does not restore this send token
                 self._refill(current_time_nanos)
                 self._tokens = max(0.0, self._tokens - 1)  # roundoff cannot create debt
-            return delay_nanos
+            return 0
 
     def before_attempt(self, attempt: Attempt) -> int:
         """Wait for a send token if rate limiting is active. Raise TimeoutError if a retry cannot start before its deadline,
@@ -457,13 +462,13 @@ class TestAwsAdaptiveThrottler(unittest.TestCase):
             return attempt
 
         retry = client.call_with_retries(send)
+        self.assertEqual([500_000_000] + [100_000_000] * 15, clock.sleeps)
         self.assertEqual(1_500_000_000, retry.before_attempt_sleep_nanos())
         self.assertEqual(2_000_000_000, retry.idle_nanos)
         # Two responses in two seconds yield a smoothed rate of 0.8/s, capping recovery at 1.6/s
         first = client.call_with_retries(lambda attempt: attempt)
         self.assertEqual(1, first.number)
         self.assertEqual(625_000_000, first.before_attempt_sleep_nanos())
-        self.assertEqual([500_000_000, 1_500_000_000, 625_000_000], clock.sleeps)
 
     def test_terminal_throttle_and_competing_waiters(self) -> None:
         """Even with retries disabled, the next caller must wait again if another request takes the first token."""
@@ -471,9 +476,8 @@ class TestAwsAdaptiveThrottler(unittest.TestCase):
 
         def wait(nanos: int, attempt: Attempt) -> None:
             self.assertFalse(client._limiter._lock.locked())  # prevent a deadlock on re-entry
-            clock.sleeps.append(nanos)
-            clock.current_time_nanos += 500_000_000 if len(clock.sleeps) == 1 else nanos
-            if len(clock.sleeps) == 2:
+            clock.sleep(nanos, attempt)
+            if clock.current_time_nanos == 2 * _SECOND:
                 self.assertEqual(2 * _SECOND, client.call_with_retries(lambda other: other.attempt_start_time_nanos))
 
         policy = _AWS_RETRY_POLICY.copy(max_attempts=1, timing=clock.timing.copy(sleep=wait))
@@ -482,7 +486,7 @@ class TestAwsAdaptiveThrottler(unittest.TestCase):
             client.call_with_retries(_throttled)
         self.assertEqual(500, client._quota)
         self.assertEqual(2_625_000_000, client.call_with_retries(lambda attempt: attempt.attempt_start_time_nanos))
-        self.assertEqual([2_000_000_000, 1_500_000_000, 625_000_000], clock.sleeps)
+        self.assertEqual([100_000_000] * 26 + [25_000_000], clock.sleeps)
         self.assertEqual(500, client._quota)
 
     def test_bursty_responses_and_cubic_recovery(self) -> None:
@@ -652,7 +656,7 @@ class TestAwsAdaptiveThrottler(unittest.TestCase):
         clock = _FakeClock(0.2)
 
         def wake_early(nanos: int, attempt: Attempt) -> None:
-            clock.sleep(min(nanos, 200_000_000), attempt)
+            clock.sleep(min(nanos, 50_000_000), attempt)
 
         def send(attempt: Attempt) -> int:
             if attempt.number == 1:
@@ -662,7 +666,7 @@ class TestAwsAdaptiveThrottler(unittest.TestCase):
         timing = clock.timing.copy(sleep=wake_early)
         client = AwsAdaptiveThrottler(policy=_AWS_RETRY_POLICY.copy(timing=timing, timeout_secs=2.000000001))
         self.assertEqual(2 * _SECOND, client.call_with_retries(send))
-        self.assertEqual([200_000_000] * 10, clock.sleeps)
+        self.assertEqual([50_000_000] * 40, clock.sleeps)
 
     def test_deadline_rechecked_after_wakeup(self) -> None:
         """Waking up at the deadline raises TimeoutError even when a send token is available."""
@@ -670,14 +674,14 @@ class TestAwsAdaptiveThrottler(unittest.TestCase):
 
         def oversleep(nanos: int, attempt: Attempt) -> None:
             clock.sleep(nanos, attempt)
-            if len(clock.sleeps) == 2:
-                clock.current_time_nanos += _SECOND
+            if attempt.number == 2:
+                clock.current_time_nanos = attempt.call_start_time_nanos + attempt.policy.timeout_nanos
 
         timing = clock.timing.copy(sleep=oversleep)
         client = AwsAdaptiveThrottler(policy=_AWS_RETRY_POLICY.copy(timing=timing, timeout_secs=3))
         with self.assertRaisesRegex(TimeoutError, "deadline"):
             client.call_with_retries(_throttled)
-        self.assertEqual([500_000_000, 1_500_000_000], clock.sleeps)
+        self.assertEqual([500_000_000, 100_000_000], clock.sleeps)
         self.assertEqual(495, client._quota)  # Scheduling the retry consumed five tokens. Only success restores them.
 
     def test_competing_send_pushes_retry_to_deadline(self) -> None:
@@ -694,7 +698,7 @@ class TestAwsAdaptiveThrottler(unittest.TestCase):
         client = AwsAdaptiveThrottler(policy=_AWS_RETRY_POLICY.copy(timing=timing, timeout_secs=2.625))
         with self.assertRaisesRegex(TimeoutError, "deadline"):
             client.call_with_retries(_throttled)
-        self.assertEqual([500_000_000, 1_500_000_000], clock.sleeps)
+        self.assertEqual(2 * _SECOND, clock.current_time_nanos)
         self.assertEqual(496, client._quota)  # 500 - 5 for retry approval + 1 for the competing success
 
     def test_termination_during_send_admission_preserves_token(self) -> None:
@@ -728,13 +732,15 @@ class TestAwsAdaptiveThrottler(unittest.TestCase):
     def test_termination_while_waiting_does_not_count_as_response(self) -> None:
         """An attempt cancelled while waiting for a send token must not count toward the response rate."""
         clock = _FakeClock()
-        timing = clock.timing.copy(is_terminated=lambda attempt: bool(clock.sleeps), on_before_attempt=lambda attempt: None)
+        timing = clock.timing.copy(
+            is_terminated=lambda attempt: clock.current_time_nanos >= _SECOND, on_before_attempt=lambda attempt: None
+        )
         client = AwsAdaptiveThrottler(policy=RetryPolicy.no_retries().copy(timing=timing))
         with self.assertRaises(RetryExhaustedError):
             client.call_with_retries(_throttled)
         with self.assertRaises(RetryTerminationError):
             client.call_with_retries(lambda attempt: self.fail())
-        self.assertEqual([2 * _SECOND], clock.sleeps)
+        self.assertEqual(_SECOND, clock.current_time_nanos)
         self.assertEqual(0, client._limiter._response_rate)
 
     def test_permanent_response_affects_pacing_but_is_never_retried(self) -> None:
@@ -750,8 +756,8 @@ class TestAwsAdaptiveThrottler(unittest.TestCase):
         with self.assertRaisesRegex(PermissionError, "access denied"):
             client.call_with_retries(denied)
         self.assertEqual(495, client._quota)
-        client.call_with_retries(lambda attempt: None)
-        self.assertEqual([500_000_000, 1_500_000_000, 625_000_000], clock.sleeps)
+        self.assertEqual(2 * _SECOND, clock.current_time_nanos)
+        self.assertEqual(625_000_000, client.call_with_retries(lambda attempt: attempt.before_attempt_sleep_nanos()))
 
     def test_full_jitter_uses_current_error_and_total_retries(self) -> None:
         """Changing the error category selects a new base delay without resetting the backoff exponent."""
@@ -867,7 +873,7 @@ class TestAsyncAwsAdaptiveThrottler(unittest.IsolatedAsyncioTestCase):
         )
         self.assertIs(context, retry.call_context)
         self.assertEqual([1, 2], [outcome.attempt.number for outcome in outcomes])
-        self.assertEqual([500_000_000, 1_500_000_000], self.clock.sleeps)
+        self.assertEqual([500_000_000] + [100_000_000] * 15, self.clock.sleeps)
         self.assertEqual([500_000_000, 0], [outcome.sleep_nanos for outcome in outcomes])
         self.assertEqual(1_500_000_000, retry.before_attempt_sleep_nanos())
         self.assertEqual(2 * _SECOND, retry.idle_nanos)
@@ -880,6 +886,23 @@ class TestAsyncAwsAdaptiveThrottler(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(1, first.number)
         self.assertEqual(625_000_000, first.before_attempt_sleep_nanos())
 
+    async def test_waiter_tracks_faster_refill(self) -> None:
+        """A request sent before throttling succeeds during the token wait, moving the retry from 2 s to 1.73 s."""
+        response_nanos = 1_250_000_000
+
+        async def wait(nanos: int, attempt: Attempt) -> None:
+            wakeup = self.clock.current_time_nanos + nanos
+            if self.clock.current_time_nanos < response_nanos <= wakeup:
+                self.assertFalse(client._limiter._lock.locked())
+                self.clock.current_time_nanos = response_nanos
+                client._limiter.record(throttled=False)
+            self.clock.current_time_nanos = wakeup
+
+        client = AwsAdaptiveThrottler(policy=self.policy.copy(timing=self.timing.copy(sleep_async=wait)))
+        retry = await client.call_with_retries_async(self._throttle_once)
+        # At 1.25 s the bucket holds 0.625 tokens. The remaining 0.375 take 480 ms at 0.4 * 1.25**3 tokens/s.
+        self.assertEqual(1_730_000_000, retry.attempt_start_time_nanos)
+
     async def test_immediate_retry_still_waits_for_a_token(self) -> None:
         """Even with zero backoff, a retry requires both quota and a send token."""
         client = AwsAdaptiveThrottler(policy=self.policy.copy(max_delay_secs=0))
@@ -890,21 +913,21 @@ class TestAsyncAwsAdaptiveThrottler(unittest.IsolatedAsyncioTestCase):
             return client._quota
 
         self.assertEqual(495, await client.call_with_retries_async(send))
-        self.assertEqual([0, 2 * _SECOND], self.clock.sleeps)
+        self.assertEqual([0] + [100_000_000] * 20, self.clock.sleeps)
 
     async def test_early_wakeups_preserve_token_time(self) -> None:
         """An early backoff wakeup changes measured admission time. Repeated wakes must leave the token due at 2 s."""
 
         async def wake_early(nanos: int, attempt: Attempt) -> None:
-            self.clock.sleep(min(nanos, 200_000_000), attempt)
+            self.clock.sleep(min(nanos, 50_000_000), attempt)
 
         timing = self.timing.copy(sleep_async=wake_early)
         client = AwsAdaptiveThrottler(policy=self.policy.copy(timing=timing, timeout_secs=2.000000001))
         retry = await client.call_with_retries_async(self._throttle_once)
-        self.assertEqual([200_000_000] * 10, self.clock.sleeps)
+        self.assertEqual([50_000_000] * 40, self.clock.sleeps)
         self.assertEqual(2 * _SECOND, retry.attempt_start_time_nanos)
-        self.assertEqual(1_800_000_000, retry.before_attempt_sleep_nanos())
-        self.assertEqual(2_300_000_000, retry.idle_nanos)  # requested backoff plus actual admission time
+        self.assertEqual(1_950_000_000, retry.before_attempt_sleep_nanos())
+        self.assertEqual(2_450_000_000, retry.idle_nanos)  # requested backoff plus actual admission time
 
     async def test_competing_sync_send_pushes_retry_to_deadline(self) -> None:
         """A synchronous caller can take the token while the async retry sleeps. The next token is due too late."""
@@ -919,7 +942,7 @@ class TestAsyncAwsAdaptiveThrottler(unittest.IsolatedAsyncioTestCase):
         client = AwsAdaptiveThrottler(policy=self.policy.copy(timing=timing, timeout_secs=2.625))
         with self.assertRaisesRegex(TimeoutError, "deadline"):
             await client.call_with_retries_async(self._throttle_once)
-        self.assertEqual([500_000_000, 1_500_000_000], self.clock.sleeps)
+        self.assertEqual(2 * _SECOND, self.clock.current_time_nanos)
         self.assertEqual(496, client._quota)  # 500 - 5 for retry approval + 1 for the competing success
 
     async def test_cancellation_during_token_wait(self) -> None:
@@ -929,7 +952,7 @@ class TestAsyncAwsAdaptiveThrottler(unittest.IsolatedAsyncioTestCase):
             if attempt.number == 1:
                 self.clock.sleep(nanos, attempt)
                 return
-            self.assertEqual(1_500_000_000, nanos)
+            self.assertEqual(100_000_000, nanos)
             task = asyncio.current_task()
             assert task is not None
             asyncio.get_running_loop().call_soon(task.cancel)
