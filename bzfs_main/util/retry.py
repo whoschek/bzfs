@@ -163,6 +163,10 @@ from collections.abc import (
 from dataclasses import (
     dataclass,
 )
+from enum import (
+    Enum,
+    auto,
+)
 from typing import (
     TYPE_CHECKING,
     Any,
@@ -1176,13 +1180,14 @@ class RetryPolicy:
 
 
 #############################################################################
-NO_LOGGER: Final[logging.Logger] = logging.Logger("NULL")  # noqa: LOG001 do not register dummy logger with Logger.manager
-NO_LOGGER.addHandler(logging.NullHandler())  # prevents lastResort fallback
-NO_LOGGER.disabled = True
-NO_LOGGER.propagate = False
+@final
+class _Sentinel(Enum):
+    """Distinguishes omitted template arguments from explicit ``None`` while allowing static type narrowing."""
 
-NO_CALL_CONTEXT: Final[object] = object()
+    INHERIT = auto()
 
+
+#############################################################################
 _P = ParamSpec("_P")
 
 
@@ -1218,14 +1223,14 @@ class RetryTemplate:
         giveup: Callable[[AttemptOutcome], object | None] | None = None,
         after_attempt: Callable[[AttemptOutcome], None] | None = None,
         on_exhaustion: Callable[[AttemptOutcome], _T] = on_exhaustion_raise,
-        log: logging.Logger | None = None,  # pass NO_LOGGER to override template logger and disable logging for this call
-        call_context: object = None,  # pass NO_CALL_CONTEXT to override template context and disable context for this call
+        log: logging.Logger | _Sentinel | None = _Sentinel.INHERIT,
+        call_context: object = _Sentinel.INHERIT,
     ) -> _T:
-        """Invokes ``fn`` via the call_with_retries() retry loop using the stored or overridden params; thread-safe.
+        """Invokes ``fn`` via the call_with_retries() retry loop using the inherited or overridden params; thread-safe.
+        Omit any optional argument to inherit the template value.
 
         Example Usage: result: str = retry_template.call_with_retries(fn=...)
         """
-        ctx = call_context
         return call_with_retries(
             fn=fn,
             policy=self.policy if policy is None else policy,
@@ -1235,8 +1240,8 @@ class RetryTemplate:
             giveup=self.giveup if giveup is None else giveup,
             after_attempt=self.after_attempt if after_attempt is None else after_attempt,
             on_exhaustion=on_exhaustion,
-            log=None if log is NO_LOGGER else self.log if log is None else log,
-            call_context=None if ctx is NO_CALL_CONTEXT else self.call_context if ctx is None else ctx,
+            log=self.log if log is _Sentinel.INHERIT else log,
+            call_context=self.call_context if call_context is _Sentinel.INHERIT else call_context,
         )
 
     def wraps(self, fn: Callable[_P, _T]) -> Callable[_P, _T]:
@@ -1292,14 +1297,14 @@ class AsyncRetryTemplate:
         giveup: Callable[[AttemptOutcome], object | Awaitable[object]] | None = None,
         after_attempt: Callable[[AttemptOutcome], Awaitable[None] | None] | None = None,
         on_exhaustion: Callable[[AttemptOutcome], _T | Awaitable[_T]] = on_exhaustion_raise,
-        log: logging.Logger | None = None,  # pass NO_LOGGER to override template logger and disable logging for this call
-        call_context: object = None,  # pass NO_CALL_CONTEXT to override template context and disable context for this call
+        log: logging.Logger | _Sentinel | None = _Sentinel.INHERIT,
+        call_context: object = _Sentinel.INHERIT,
     ) -> _T:
-        """Invokes ``fn`` via the call_with_retries_async() retry loop using the stored or overridden params; thread-safe.
+        """Invokes ``fn`` via the call_with_retries_async() retry loop using the inherited or overridden params; thread-safe.
+        Omit any optional argument to inherit the template value.
 
         Example Usage: result: str = await retry_template.call_with_retries(fn=...)
         """
-        ctx = call_context
         return await call_with_retries_async(
             fn=fn,
             policy=self.policy if policy is None else policy,
@@ -1309,8 +1314,8 @@ class AsyncRetryTemplate:
             giveup=self.giveup if giveup is None else giveup,
             after_attempt=self.after_attempt if after_attempt is None else after_attempt,
             on_exhaustion=on_exhaustion,
-            log=None if log is NO_LOGGER else self.log if log is None else log,
-            call_context=None if ctx is NO_CALL_CONTEXT else self.call_context if ctx is None else ctx,
+            log=self.log if log is _Sentinel.INHERIT else log,
+            call_context=self.call_context if call_context is _Sentinel.INHERIT else call_context,
         )
 
     def wraps(self, fn: Callable[_P, Awaitable[_T]]) -> Callable[_P, Coroutine[Any, Any, _T]]:

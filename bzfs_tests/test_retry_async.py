@@ -39,8 +39,6 @@ from unittest.mock import (
 )
 
 from bzfs_main.util.retry import (
-    NO_CALL_CONTEXT,
-    NO_LOGGER,
     AsyncRetryTemplate,
     Attempt,
     AttemptOutcome,
@@ -1146,13 +1144,20 @@ class TestAsyncCallWithRetries(unittest.IsolatedAsyncioTestCase):
             calls.clear()
             before_attempt_calls.clear()
             outcomes.clear()
-            actual = await template.call_with_retries(fn, log=NO_LOGGER)
+            actual = await template.call_with_retries(fn, log=None)
             self.assertEqual("hello", actual)
             self.assertEqual([1], calls)
             self.assertEqual([1], before_attempt_calls)
             self.assertEqual(1, len(outcomes))
             self.assertTrue(outcomes[0].is_success)
             self.assertIsNone(outcomes[0].attempt.log)
+
+        with self.subTest("override_is_per_call"):
+            override = MagicMock(spec=logging.Logger)
+            await template.call_with_retries(fn, log=override)
+            self.assertIs(override, outcomes[-1].attempt.log)
+            await template.call_with_retries(fn)
+            self.assertIs(template_log, outcomes[-1].attempt.log)
 
     async def test_make_from_asyncio_none_returns_default_timing(self) -> None:
         sleep_nanos = 456_000_000
@@ -1346,7 +1351,8 @@ class TestAsyncRetryTemplateCall(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual("snapshot", await template.call_with_retries(fn, call_context="snapshot"))
         self.assertEqual(["snapshot", "snapshot"], seen)
-        self.assertIsNone(await template.call_with_retries(fn, call_context=NO_CALL_CONTEXT))
+        self.assertIsNone(await template.call_with_retries(fn, call_context=None))
+        self.assertIs(False, await template.call_with_retries(fn, call_context=False))
         self.assertEqual("replicate", await template.call_with_retries(fn))
 
     async def test_reuse_template_across_result_types(self) -> None:

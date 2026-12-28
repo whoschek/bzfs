@@ -44,8 +44,6 @@ from unittest.mock import (
 from bzfs_main.util.retry import (
     _THREAD_LOCAL_RNG,
     INFINITY_MAX_ATTEMPTS,
-    NO_CALL_CONTEXT,
-    NO_LOGGER,
     Attempt,
     AttemptOutcome,
     BackoffContext,
@@ -2141,8 +2139,22 @@ class TestRetryTemplateCall(unittest.TestCase):
         )
         self.assertEqual("snapshot", template.call_with_retries(fn, call_context="snapshot"))
         self.assertEqual(["snapshot", "snapshot"], seen)
-        self.assertIsNone(template.call_with_retries(fn, call_context=NO_CALL_CONTEXT))
+        self.assertIsNone(template.call_with_retries(fn, call_context=None))
+        self.assertIs(False, template.call_with_retries(fn, call_context=False))
         self.assertEqual("replicate", template.call_with_retries(fn))
+
+    def test_log_override(self) -> None:
+        """A caller can replace or clear the logger without changing the template for subsequent calls."""
+        template_log = MagicMock(spec=Logger)
+        override = MagicMock(spec=Logger)
+        template = RetryTemplate(log=template_log)
+
+        def fn(attempt: Attempt) -> Logger | None:
+            return attempt.log
+
+        self.assertIs(override, template.call_with_retries(fn, log=override))
+        self.assertIsNone(template.call_with_retries(fn, log=None))
+        self.assertIs(template_log, template.call_with_retries(fn))
 
     def test_reuse_template_across_result_types(self) -> None:
         """A partial binds a deferred operation while the template remains reusable for other result types."""
@@ -2172,7 +2184,7 @@ class TestRetryTemplateCall(unittest.TestCase):
 
         count: int = template.call_with_retries(lambda attempt: attempt.number, policy=None)
         self.assertEqual(1, count)
-        self.assertIsNone(template.call_with_retries(lambda attempt: attempt.log, policy=retry_policy, log=NO_LOGGER))
+        self.assertIsNone(template.call_with_retries(lambda attempt: attempt.log, policy=retry_policy))
 
 
 #############################################################################
