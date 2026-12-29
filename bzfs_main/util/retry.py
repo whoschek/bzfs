@@ -566,7 +566,7 @@ async def call_with_retries_async(
 
 async def _await_result(result: _T | Awaitable[_T]) -> _T:
     """Returns a callback result, awaiting it first when it is awaitable."""
-    if inspect.isawaitable(result):
+    if result is not None and inspect.isawaitable(result):
         awaitable_result: Awaitable[_T] = result
         return await awaitable_result
     else:
