@@ -47,12 +47,14 @@ from typing import (
     overload,
 )
 from unittest.mock import (
+    AsyncMock,
     MagicMock,
     call,
 )
 
 from bzfs_main.util.retry import (
     _P,
+    AsyncRetryTemplate,
     Attempt,
     AttemptOutcome,
     BackoffContext,
@@ -60,6 +62,7 @@ from bzfs_main.util.retry import (
     RetryableError,
     RetryExhaustedError,
     RetryPolicy,
+    RetryTemplate,
     RetryTerminationError,
     RetryTiming,
     _await_result,
@@ -1165,11 +1168,16 @@ class TestMiscBackoffStrategies(unittest.TestCase):
 
 #############################################################################
 _R = TypeVar("_R")
+_E = TypeVar("_E", bound=Exception)
+
+
+def _always_true(*args: object, **kwargs: object) -> bool:
+    return True
 
 
 @final
 class Wrap(Generic[_P, _R]):
-    """Convenience utilities that wrap a callback function while preserving its static return type. Each method returns
+    """Convenience utilities that wrap a function while preserving its static return type. Each method returns
     a callable that can itself be wrapped further as needed. Function arguments are forwarded unchanged."""
 
     def __init__(self, fn: Callable[_P, _R]) -> None:
@@ -1194,27 +1202,71 @@ class Wrap(Generic[_P, _R]):
     def ignore_exceptions(
         self,
         *,
+        predicate: Callable[_P, bool] = _always_true,
         exceptions: Iterable[type[BaseException]] = (Exception,),
         log: logging.Logger | None = None,
         fallback: _R,
     ) -> Callable[_P, _R]:
-        """Returns a wrapper function that calls ``self.fn`` and returns its corresponding result, or the given fallback
-        value if one of the given exceptions is caught.
+        """Returns a wrapper function that calls ``predicate`` and if that returns True, calls ``self.fn`` and returns its
+        corresponding result.
+        If ``predicate`` returns False or one of the given exceptions is caught, then returns the given fallback value.
 
-        This can be helpful to isolate failures of callbacks like giveup() or after_attempt() in handler chains, especially
-        where multiple complex independent handlers are involved."""
+        This can be helpful to isolate or cope with failures of callbacks like giveup() or after_attempt() in handler chains,
+        especially where multiple complex independent handlers are involved."""
         exceptions = tuple(exceptions)
 
         def _wrapper(*args: _P.args, **kwargs: _P.kwargs) -> _R:
             try:
-                return self._fn(*args, **kwargs)
+                if predicate(*args, **kwargs):
+                    return self._fn(*args, **kwargs)
             except exceptions:
                 if log is not None:
                     try:
                         log.exception("Ignoring unexpected callback exception")
                     except Exception:
                         pass  # logging failures must not prevent returning the fallback
-                return fallback
+            return fallback
+
+        return _wrapper
+
+    def as_retryable(
+        self,
+        *,
+        retry_on: Iterable[type[_E]] = (),
+        retry_if: Callable[[_E], bool] = _always_true,
+    ) -> Callable[_P, _R]:
+        """Returns a wrapper function that forwards all arguments to ``self.fn``; thread-safe.
+
+        If ``fn`` raises an exception other than ``RetryableError`` and the exception matches a type in ``retry_on`` and
+        ``retry_if(exc)`` returns True, the wrapper translates it into a ``RetryableError`` with the original exception as
+        its cause.
+        Other exceptions propagate as-is.
+        By default, ``retry_on`` is empty and ``retry_if`` accepts every match.
+
+        Example Usage:
+
+            import socket
+            create_connection = Wrap(socket.create_connection).as_retryable(
+                retry_on=(OSError,),
+                retry_if=lambda exc: exc.errno in (errno.ETIMEDOUT, errno.EHOSTUNREACH, errno.ECONNREFUSED),
+            )
+            create_connection = RetryTemplate().wraps(create_connection)
+            sock: socket.socket = create_connection(("example.com", 443))
+            sock.close()
+        """
+        retry_on = tuple(retry_on)
+        if not retry_on:
+            return self._fn
+
+        def _wrapper(*args: _P.args, **kwargs: _P.kwargs) -> _R:
+            try:
+                return self._fn(*args, **kwargs)
+            except RetryableError:
+                raise
+            except retry_on as exc:
+                if retry_if(exc):
+                    raise_retryable_error_from(exc)
+                raise
 
         return _wrapper
 
@@ -1238,7 +1290,7 @@ class AsyncWrap(Generic[_P, _R]):
         *,
         fallback: _R,
     ) -> Callable[_P, Awaitable[_R]]:
-        """Async version of when()."""
+        """Async version of Wrap.when()."""
 
         async def _wrapper(*args: _P.args, **kwargs: _P.kwargs) -> _R:
             if await _await_result(predicate(*args, **kwargs)):
@@ -1250,23 +1302,46 @@ class AsyncWrap(Generic[_P, _R]):
     def ignore_exceptions(
         self,
         *,
+        predicate: Callable[_P, bool | Awaitable[bool]] = _always_true,
         exceptions: Iterable[type[BaseException]] = (Exception,),
         log: logging.Logger | None = None,
         fallback: _R,
     ) -> Callable[_P, Awaitable[_R]]:
-        """Async version of ignore_exceptions()."""
+        """Async version of Wrap.ignore_exceptions()."""
         exceptions = tuple(exceptions)
 
         async def _wrapper(*args: _P.args, **kwargs: _P.kwargs) -> _R:
             try:
-                return await _await_result(self._fn(*args, **kwargs))
+                if await _await_result(predicate(*args, **kwargs)):
+                    return await _await_result(self._fn(*args, **kwargs))
             except exceptions:
                 if log is not None:
                     try:
                         log.exception("Ignoring unexpected callback exception")
                     except Exception:
                         pass  # logging failures must not prevent returning the fallback
-                return fallback
+            return fallback
+
+        return _wrapper
+
+    def as_retryable(
+        self,
+        *,
+        retry_on: Iterable[type[_E]] = (),
+        retry_if: Callable[[_E], bool | Awaitable[bool]] = _always_true,
+    ) -> Callable[_P, Awaitable[_R]]:
+        """Async version of Wrap.as_retryable()."""
+        retry_on = tuple(retry_on)
+
+        async def _wrapper(*args: _P.args, **kwargs: _P.kwargs) -> _R:
+            try:
+                return await _await_result(self._fn(*args, **kwargs))
+            except RetryableError:
+                raise
+            except retry_on as exc:
+                if await _await_result(retry_if(exc)):
+                    raise_retryable_error_from(exc)
+                raise
 
         return _wrapper
 
@@ -1376,6 +1451,23 @@ class TestWrap(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(2, await async_func("local", count=2))
         self.assertEqual([("local", 1), ("local", 2)], calls)
 
+    async def test_ignore_exceptions_with_predicate(self) -> None:
+        """Both wrappers skip the callback if the predicate returns false or raises a handled exception."""
+
+        def positive(value: str) -> bool:
+            return int(value) > 0
+
+        async def positive_async(value: str) -> bool:
+            return positive(value)
+
+        callback = MagicMock(return_value="ok")
+        sync_func = Wrap(callback).ignore_exceptions(predicate=positive, fallback="skip")
+        async_func = AsyncWrap(callback).ignore_exceptions(predicate=positive_async, fallback="skip")
+        for value, expected in (("1", "ok"), ("0", "skip"), ("invalid", "skip")):
+            self.assertEqual(expected, sync_func(value))
+            self.assertEqual(expected, await async_func(value))
+        self.assertEqual([call("1"), call("1")], callback.call_args_list)
+
     def test_ignore_exceptions_with_giveup_callback(self) -> None:
 
         def fn(attempt: Attempt) -> str:
@@ -1454,6 +1546,63 @@ class TestWrap(unittest.IsolatedAsyncioTestCase):
         self.assertEqual("unavailable", await func2(TimeoutError()))
         with self.assertRaises(ValueError):
             await func2(ValueError())
+
+    async def test_as_retryable_with_retries(self) -> None:
+        """Both templates retry a matching subclass with the original arguments."""
+        policy = RetryPolicy(max_attempts=2, max_delay_secs=0)
+        read = MagicMock(side_effect=[ConnectionRefusedError(), "ok"])
+        read_async = AsyncMock(side_effect=[ConnectionRefusedError(), "ok"])
+        sync_func = Wrap(read).as_retryable(retry_on=(ConnectionError,))
+        async_func = AsyncWrap(read_async).as_retryable(retry_on=(ConnectionError,))
+        self.assertEqual("ok", RetryTemplate(policy=policy).wraps(sync_func)("item", version=3))
+        self.assertEqual("ok", await AsyncRetryTemplate(policy=policy).wraps(async_func)("item", version=3))
+        expected = [call("item", version=3)] * 2
+        self.assertEqual(expected, read.call_args_list)
+        self.assertEqual(expected, read_async.await_args_list)
+
+    async def test_as_retryable_with_predicate(self) -> None:
+        """Preserve the accepted error as the cause and propagate the rejected error unchanged."""
+        timeout, denied = TimeoutError(), PermissionError()
+        read = MagicMock(side_effect=[timeout, denied])
+        read_async = AsyncMock(side_effect=[timeout, denied])
+        retry_if = MagicMock(side_effect=[True, False])
+        retry_if_async = AsyncMock(side_effect=[True, False])
+        sync_func = Wrap(read).as_retryable(retry_on=(OSError,), retry_if=retry_if)
+        async_func = AsyncWrap(read_async).as_retryable(retry_on=(OSError,), retry_if=retry_if_async)
+
+        with self.assertRaises(RetryableError) as cm:
+            sync_func()
+        self.assertIs(timeout, cm.exception.__cause__)
+        with self.assertRaises(RetryableError) as cm:
+            await async_func()
+        self.assertIs(timeout, cm.exception.__cause__)
+        with self.assertRaises(PermissionError) as rejected:
+            sync_func()
+        self.assertIs(denied, rejected.exception)
+        with self.assertRaises(PermissionError) as rejected:
+            await async_func()
+        self.assertIs(denied, rejected.exception)
+        self.assertEqual([call(timeout), call(denied)], retry_if.call_args_list)
+        self.assertEqual([call(timeout), call(denied)], retry_if_async.await_args_list)
+
+    async def test_as_retryable_bypasses_predicate(self) -> None:
+        """Empty filters, nonmatches, explicit retry signals and cancellation bypass the predicate."""
+        retry_if = MagicMock(return_value=True)
+        for error, retry_on in (
+            (TimeoutError(), ()),
+            (PermissionError(), (ConnectionError,)),
+            (RetryableError(), (Exception,)),
+            (asyncio.CancelledError(), (Exception,)),
+        ):
+            with self.subTest(error=error, retry_on=retry_on):
+                fn = MagicMock(side_effect=error)
+                with self.assertRaises(type(error)) as cm:
+                    Wrap(fn).as_retryable(retry_on=retry_on, retry_if=retry_if)()
+                self.assertIs(error, cm.exception)
+                with self.assertRaises(type(error)) as cm:
+                    await AsyncWrap(fn).as_retryable(retry_on=retry_on, retry_if=retry_if)()
+                self.assertIs(error, cm.exception)
+        retry_if.assert_not_called()
 
 
 #############################################################################

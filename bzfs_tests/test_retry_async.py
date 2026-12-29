@@ -1305,6 +1305,16 @@ class TestAsyncCallWithRetries(unittest.IsolatedAsyncioTestCase):
 class TestAsyncRetryTemplateCall(unittest.IsolatedAsyncioTestCase):
     """Unit tests for the async callable facade of AsyncRetryTemplate."""
 
+    def test_copy_overrides_selected_fields(self) -> None:
+        """Clearing the copy's context preserves the shared policy and the original template."""
+        original = AsyncRetryTemplate(policy=RetryPolicy.no_retries(), call_context="read")
+        copied = original.copy(call_context=None)
+
+        self.assertIsNot(original, copied)
+        self.assertEqual("read", original.call_context)
+        self.assertIsNone(copied.call_context)
+        self.assertIs(original.policy, copied.policy)
+
     async def test_on_fn_exit_exception_filter_and_override(self) -> None:
         """A per-call filter selects subclasses independently of the template's after_attempt callback."""
         default: list[AttemptOutcome] = []

@@ -97,7 +97,7 @@ Expert Configuration:
       - Shows various example backoff strategies such as decorrelated-jitter or retry-after HTTP 429 "Too Many Requests".
       - Demonstrates how to classify exceptions and how to select a delay based on error category.
       - See ``TestWrap`` for conditional callbacks and failure isolation with ``Wrap`` and ``AsyncWrap`` for callbacks like
-        ``giveup`` and ``after_attempt``.
+        ``giveup`` and ``after_attempt``. Also for exception translation.
       - See ``RetryIntegrationExamples`` for circuit breakers, rate limiting and Prometheus metrics.
     - ``test_retry_examples_google_adaptive.py``: implements Google SRE Client-Side Adaptive Throttling.
     - ``test_retry_examples_grpc.py``: implements gRPC retry throttling.
