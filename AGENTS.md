@@ -169,7 +169,7 @@ For tasks that change code, tests, or scripts in this repository, you MUST follo
    (first) subtask.
 
 5. **Write Tests First:** Using **TDD**, translate the chosen subtask's test specs into test code. Then run to see red
-   (tests must initially fail as expected) using only steps 1-3 of the
+   (tests must initially fail for the intended reason) using only steps 1-3 of the
    [Change Validation Workflow](#change-validation-workflow) with `bzfs_test_mode=unit` by default. Implement minimal
    code to reach green (tests must pass). Then re-run the full
    [Change Validation Workflow](#change-validation-workflow).
@@ -224,9 +224,9 @@ Before committing any changes, you MUST follow this exact sequence:
 
 ## How to Write Code
 
-- **docstrings:** For every module, class, public function, or public method you **add or semantically modify**, attach
-  a docstring (at most 80 words for new docstrings) that concisely explains **Purpose**, **Assumptions** and **Design
-  Rationale** (why this implementation was chosen).
+- **Docstrings and comments:** New or semantically modified modules, classes, public functions and public methods need
+  docstrings (≤80 words for new docstrings). Find and follow the style of the closest bzfs example. State the contract
+  concisely, usually in one line.
 - **Do not add Historic Code Comments**: NEVER add code comments that describe how your change relates to the state
   before the change. For example, NEVER add code comments that mention what you added or deleted or changed, NEVER add
   'used to do X, now does Y'. Instead, formulate code comments such that they are useful to readers who care about the
@@ -273,8 +273,8 @@ Your goal is to improve quality with zero functional regressions.
 
 - **Preserve Public APIs:** Do not change CLI options.
 
-- **Preserve docstrings and code comments:** During refactors, copy existing docstrings and comments first, then keep or
-  improve them as code changes or moves.
+- **Preserve docstrings and code comments:** Copy them first, then improve only the parts affected by the refactor where
+  necessary.
 
 - **Avoid Circular Dependencies:** If you detect a circular import, extract the shared logic into a new utility module -
   or an existing module that keeps the dependency graph acyclic - rather than adding deep import chains.
