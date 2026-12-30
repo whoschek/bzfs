@@ -25,6 +25,7 @@ from __future__ import (
     annotations,
 )
 import argparse
+import contextlib
 import html
 import importlib
 import os
@@ -34,6 +35,9 @@ import textwrap
 import urllib.parse
 from argparse import (
     ArgumentParser,
+)
+from collections.abc import (
+    Generator,
 )
 from pathlib import (
     Path,
@@ -359,7 +363,8 @@ class MarkdownFromArgparse:
 
     def _render_help_details(self) -> str:
         """Renders all argparse actions including their help text as anchored Markdown reference entries."""
-        return "\n".join(self._render_help_details_recursive(self.parser, self.heading_level, anchor_prefix=""))
+        with _temporary_env_var("PYTHON_COLORS", "0"):  # don't add color codes to generated man pages
+            return "\n".join(self._render_help_details_recursive(self.parser, self.heading_level, anchor_prefix=""))
 
     def _render_help_details_recursive(self, parser: ArgumentParser, heading_level: int, *, anchor_prefix: str) -> list[str]:
         """Includes recursive descent into nested subparsers."""
@@ -514,22 +519,9 @@ class MarkdownFromArgparse:
         return help_text
 
     def _format_usage(self, parser: ArgumentParser) -> str:
-        def _restore(key: str, previous_value: str | None) -> None:
-            if previous_value is None:
-                os.environ.pop(key, None)
-            else:
-                os.environ[key] = previous_value
-
-        previous_columns: str | None = os.environ.get("COLUMNS")
-        previous_colors: str | None = os.environ.get("PYTHON_COLORS")
-        try:
-            os.environ["COLUMNS"] = "18"  # force each option onto a separate line
-            os.environ["PYTHON_COLORS"] = "0"  # don't add color codes to generated man pages
-            usage: str = parser.format_usage()
-            return usage
-        finally:
-            _restore("COLUMNS", previous_columns)
-            _restore("PYTHON_COLORS", previous_colors)
+        # force each option onto a separate line and don't add color codes to generated man pages
+        with _temporary_env_var("COLUMNS", "18"), _temporary_env_var("PYTHON_COLORS", "0"):
+            return parser.format_usage()
 
     def _die(self, msg: str) -> NoReturn:
         raise SystemExit(f"ERROR: {msg}")
@@ -569,6 +561,20 @@ def _html_permalink(anchor: str) -> str:
 def _escape_md(text: str) -> str:
     """Escapes generated parser metadata for Markdown inline contexts."""
     return re.sub(r"([\\`*])", r"\\\1", html.escape(text, quote=False))
+
+
+@contextlib.contextmanager
+def _temporary_env_var(name: str, value: str) -> Generator[None]:
+    """Temporarily overrides one environment variable and restores it on exit."""
+    old_value = os.environ.get(name)
+    try:
+        os.environ[name] = value
+        yield
+    finally:
+        if old_value is None:
+            os.environ.pop(name, None)
+        else:
+            os.environ[name] = old_value
 
 
 #############################################################################

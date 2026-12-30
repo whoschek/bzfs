@@ -1594,6 +1594,16 @@ class TestMarkdownFromArgparse(AbstractTestCase):
 
             self.assertEqual(original_readme, readme_path.read_text(encoding="utf-8"))
 
+    def test_render_help_details_disables_color(self) -> None:
+        """Preserves Markdown and plain defaults even when terminal color is forced."""
+        parser = argparse.ArgumentParser(prog="demo")
+        parser.add_argument("--mode", default="safe", help="The default for `--mode` is %(default)s.")
+        with patch.dict(os.environ, {"PYTHON_COLORS": "1"}):
+            details = self._render_help_details(parser)
+            self.assertNotIn("\x1b[", details)
+            self.assertIn("The default for `--mode` is safe.", details)
+            self.assertEqual("1", os.environ["PYTHON_COLORS"])
+
     def test_format_usage_returns_raw_usage_and_restores_envvars(self) -> None:
         """Covers scoping of temporary argparse usage environment overrides."""
         parser = self.make_demo_parser(description="Demo description.")
