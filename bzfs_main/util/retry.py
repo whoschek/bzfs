@@ -24,6 +24,7 @@ Purpose:
 - Provide both sync and async API, both with the same semantics, except the async API awaits ``fn``, awaitable
   ``before_attempt`` / ``after_attempt`` / ``on_fn_exit.callback`` / ``on_exhaustion`` / ``giveup`` results, and non-blocking
   sleep.
+- Provide hooks for advanced retry strategies in mission-critical production systems.
 - Avoid unnecessary complexity and add zero dependencies beyond the Python standard library. Everything you need is in this
   single Python file.
 
@@ -84,6 +85,8 @@ Expert Configuration:
   ``RetryExhaustedError`` and can inspect the last underlying exception via ``err.outcome``, ``err.__cause__``, and even
   ``err.__cause__.__cause__`` when present.
 - Set ``RetryPolicy.timing`` to customize reading the current monotonic time, sleeping, RNGs, and optional async termination.
+  This also makes deterministic unit testing easy without monkeypatching. For example, advance a fake clock to simulate
+  delays and inject a seeded random number generator for reproducible jitter.
 - Supply ``on_fn_exit=FnExitObserver(callback, exceptions)`` to observe ``fn`` function exits, e.g. to count retryable
   failures before retry decisions or to count permanent or unexpected exceptions before they propagate.
 - The callback API is powerful enough to easily plug in advanced retry algorithms such as:
