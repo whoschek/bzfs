@@ -130,6 +130,12 @@ jobs:
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # aka v7.1.0
         with:
           python-version: ${{ matrix.python-version }}
+      - name: Verify generated man pages are up to date
+        run: |
+          ./update_readme.sh --check || {
+            echo "::error::Run ./update_readme.sh and commit the regenerated files."
+            exit 1
+          }
       - name: make_release
         run: |
           ./.github-workflow-scripts/make_release.sh
