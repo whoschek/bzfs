@@ -764,7 +764,7 @@ jobs:
           coverage xml
       - name: Merge badges
         run: |
-          cp -r -- */badges ./
+          cp -R -- */badges ./
           PYTHONPATH=. .github-workflow-scripts/generate_badges.py merge
       - name: Upload combined coverage report to workflow run page
         uses: $/.github/actions/coverage-upload

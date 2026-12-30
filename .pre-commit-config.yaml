@@ -117,6 +117,7 @@ repos:
         name: shellcheck
         language: unsupported
         entry: tools/shellcheck
+        args: [--norc]
         types: [shell]
         require_serial: true            # Let shellcheck reason about sourced files consistently
   # Temporarily uncomment this hook when editing .github/dependabot.yml or Docker Compose files

@@ -31,14 +31,14 @@ from typing import (
 )
 
 _DOWNLOAD_URL: Final[str] = "https://github.com/koalaman/shellcheck/releases/download/"
-_VERSION: Final[str] = "0.11.0"
+_VERSION: Final[str] = "0.12.0"
 _SHA256: Final[dict[str, str]] = {
-    "darwin.aarch64": "339b930feb1ea764467013cc1f72d09cd6b869ebf1013296ba9055ab2ffbd26f",
-    "darwin.x86_64": "c2c15e08df0e8fbc374c335b230a7ee958c313fa5714817a59aa59f1aa594f51",
-    "linux.aarch64": "68a8133197a50beb8803f8d42f9908d1af1c5540d4bb05fdfca8c1fa47decefc",
-    "linux.armv6hf": "89f29e76e881122416eb95947f812b1496ff9a46d1e1676abe1e3f3f903b0f46",
-    "linux.riscv64": "a70e86454e9ae1a328aeafe62629d04ffea93b99138bfe1203083e2621b5ca4f",
-    "linux.x86_64": "b7af85e41cc99489dcc21d66c6d5f3685138f06d34651e6d34b42ec6d54fe6f6",
+    "darwin.aarch64": "c014f7e5f766d68c9ce6f2cd322f8c2b7e531dc7ad7f008b30ec76b6d606a307",
+    "darwin.x86_64": "5d7d970bb3b1f4bbc085bb832931732628969873df9e13678cd0204ab540fc65",
+    "linux.aarch64": "67c620344c90f87fe229844d537bc45499c9e6bb93efeb136d0ccf05b6f51aed",
+    "linux.armv6hf": "b92d9772a4120fe310d6983fee7fa2341858b510b91c928db58c917cbb9862b9",
+    "linux.riscv64": "ecf75f8c34d11a61a11b7244f93b23226c7f6bbe2f7d692547e717f59605ebc6",
+    "linux.x86_64": "11b3672390576d2dc9d7172d52d51a90f917100b07e0f840a1a96bcc6bc9294e",
 }
 
 
