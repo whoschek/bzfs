@@ -1511,6 +1511,27 @@ class TestMarkdownFromArgparse(AbstractTestCase):
             self.assertEqual("", stdout.getvalue())
             self.assertIn("Successfully left unchanged", stderr.getvalue())
 
+    def test_main_check_is_read_only(self) -> None:
+        """Checks current, stale and missing READMEs without writing to disk."""
+        stale = self.readme_template()
+        current = self._render_readme(bzfs_jobrunner.argument_parser(), stale)
+        for content, error in ((current, ""), (stale, "out of date"), (None, "missing")):
+            with self.subTest(error=error), TemporaryDirectory() as tmpdir:
+                readme_path = Path(tmpdir) / "README.md"
+                if content is not None:
+                    readme_path.write_text(content, encoding="utf-8")
+                argv = ["update_readme", "--check", "--module", "bzfs_main.bzfs_jobrunner", "--readme", str(readme_path)]
+                with patch.object(sys, "argv", argv), patch.object(Path, "write_text") as write, capture_stderr() as stderr:
+                    if error:
+                        with self.assertRaises(SystemExit) as cm:
+                            markdown_from_argparse.main()
+                        self.assertEqual(1, cm.exception.code)
+                        self.assertIn(error, stderr.getvalue())
+                        self.assertIn(str(readme_path), stderr.getvalue())
+                    else:
+                        markdown_from_argparse.main()
+                    write.assert_not_called()
+
     def test_main_creates_missing_readme_from_template(self) -> None:
         """Covers the command-line path that bootstraps a README skeleton."""
         with TemporaryDirectory() as tmpdir:

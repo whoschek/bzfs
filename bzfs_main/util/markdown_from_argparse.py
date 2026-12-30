@@ -74,6 +74,7 @@ def _argument_parser() -> ArgumentParser:
     cli = ArgumentParser(
         allow_abbrev=False,
         formatter_class=argparse.RawTextHelpFormatter,
+        prog=None if __name__ == "__main__" else f"python3 -m {__name__}",
         description=f"""
 Automatically generate or regenerate a markdown README.md manpage from argparse parser definitions. This avoids manually
 editing the same doc in two places, namely in the argparse.ArgumentParser help configuration (help=, description=, etc),
@@ -143,8 +144,8 @@ python3 -m bzfs_main.util.markdown_from_argparse --readme=README.md --module=bzf
         required=True,
         type=Path,
         metavar="PATH",
-        help="Path of README markdown file to update. If the file does not exist a template will be generated. "
-        "Example: path/to/README.md",
+        help="Path of README markdown file to update or check. If the file does not exist a template will be generated "
+        "(unless --check is specified). Example: path/to/README.md",
     )
     cli.add_argument(
         "--module",
@@ -165,6 +166,11 @@ python3 -m bzfs_main.util.markdown_from_argparse --readme=README.md --module=bzf
         type=int,
         metavar="INT",
         help="Markdown heading level for generated group/subparser sections. Must be >= 1. Default is '%(default)s'.",
+    )
+    cli.add_argument(
+        "--check",
+        action="store_true",
+        help="Check without writing. Exit with status code 1 if the README file is missing or out of date, 0 otherwise.",
     )
     return cli
 
@@ -193,6 +199,10 @@ def main() -> None:
     renderer: MarkdownFromArgparse = MarkdownFromArgparse(parser=parser, readme=readme, args=args)
     new_readme: str = renderer.render_readme()
     if new_readme != readme or not readme_path.exists():
+        if args.check:
+            reason = "out of date" if readme_path.exists() else "missing"
+            print(f"{readme_path} is {reason}", file=sys.stderr)
+            raise SystemExit(1)
         readme_path.write_text(new_readme, encoding="utf-8")
     else:
         msg = "left unchanged"

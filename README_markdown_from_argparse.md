@@ -8,6 +8,7 @@ usage: python3 -m bzfs_main.util.markdown_from_argparse
        --module STRING
        [--function STRING]
        [--heading-level INT]
+       [--check]
 ```
 <!-- END-MANPAGE-USAGE -->
 
@@ -93,7 +94,8 @@ configuration, YAML, JSON, mixed prose and examples, or any layout that must sur
 
 <span id="--readme" class="man-option-title">**--readme** *PATH* _(required)_</span> <a href="#--readme" title="Permalink to --readme" aria-label="Permalink to --readme" class="man-option-permalink">&#x1F517;</a>
 
-- Path of README markdown file to update. If the file does not exist a template will be generated. Example: path/to/README.md
+- Path of README markdown file to update or check. If the file does not exist a template will be generated (unless --check is
+  specified). Example: path/to/README.md
 
 <!-- -->
 
@@ -113,6 +115,12 @@ configuration, YAML, JSON, mixed prose and examples, or any layout that must sur
 <span id="--heading-level" class="man-option-title">**--heading-level** *INT*</span> <a href="#--heading-level" title="Permalink to --heading-level" aria-label="Permalink to --heading-level" class="man-option-permalink">&#x1F517;</a>
 
 - Markdown heading level for generated group/subparser sections. Must be >= 1. Default is '1'.
+
+<!-- -->
+
+<span id="--check" class="man-option-title">**--check**</span> <a href="#--check" title="Permalink to --check" aria-label="Permalink to --check" class="man-option-permalink">&#x1F517;</a>
+
+- Check without writing. Exit with status code 1 if the README file is missing or out of date, 0 otherwise.
 
 <!-- -->
 
