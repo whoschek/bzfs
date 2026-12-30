@@ -19,10 +19,12 @@ from __future__ import (
 )
 import importlib.util
 import logging
+import os
 import time
 import unittest
 from typing import (
     Any,
+    Final,
 )
 
 from bzfs_main.util.retry import (
@@ -30,7 +32,12 @@ from bzfs_main.util.retry import (
     RetryableError,
     RetryExhaustedError,
     RetryPolicy,
+    RetryTiming,
     call_with_retries,
+)
+
+_DEFAULT_SKIP_ZERO_SLEEP: Final[bool] = (
+    os.getenv("bzfs_test_retry_benchmark_skip_zero_sleep", "true").strip().lower() == "true"
 )
 
 
@@ -41,6 +48,10 @@ def suite() -> unittest.TestSuite:
         TestTenacityBenchmark,
     ]
     return unittest.TestSuite(unittest.TestLoader().loadTestsFromTestCase(test_case) for test_case in test_cases)
+
+
+def no_sleep(delay: float, _attempt: Attempt | None = None) -> None:
+    assert delay == 0, delay  # time.sleep(0) is slow on some cpython/OS combos
 
 
 #############################################################################
@@ -75,7 +86,13 @@ class TestCallWithRetriesBenchmark(unittest.TestCase):
         runs: int,
         max_attempts: int,
         success_on: int = 1_000_000_000,
+        skip_zero_sleep: bool = _DEFAULT_SKIP_ZERO_SLEEP,
     ) -> None:
+
+        timing: RetryTiming = RetryTiming(on_before_attempt=lambda attempt: None)
+        if skip_zero_sleep:
+            timing = timing.copy(sleep=no_sleep)
+
         retry_policy = RetryPolicy(
             max_attempts=max_attempts,
             min_delay_secs=0,
@@ -83,8 +100,8 @@ class TestCallWithRetriesBenchmark(unittest.TestCase):
             max_delay_secs=0,
             timeout_secs=1000,
             reraise=False,
+            timing=timing,
         )
-        retry_policy = retry_policy.copy(timing=retry_policy.timing.copy(on_before_attempt=lambda attempt: None))
         iters = 0
 
         def fn(attempt: Attempt) -> Any:
@@ -127,7 +144,8 @@ class TestCallWithRetriesBenchmark(unittest.TestCase):
             f"success_on={success_on}, "
             f"runs/sec={runs_per_sec:.0f}, "
             f"iters/sec={iters_per_sec:.0f}, "
-            f"elapsed={elapsed_secs:.3f}s"
+            f"elapsed={elapsed_secs:.3f}s, "
+            f"skip_zero_sleep={skip_zero_sleep}"
         )
 
 
@@ -171,14 +189,17 @@ class TestTenacityBenchmark(unittest.TestCase):
         runs: int,
         max_attempts: int,
         success_on: int = 1_000_000_000,
+        skip_zero_sleep: bool = _DEFAULT_SKIP_ZERO_SLEEP,
     ) -> None:
-        import tenacity  # type: ignore[import-not-found]
+        import tenacity  # type: ignore[import-not-found, unused-ignore]  # Optional benchmark dependency
 
+        sleep = no_sleep if skip_zero_sleep else tenacity.sleep
         retrying = tenacity.Retrying(
             retry=tenacity.retry_if_exception_type(RetryableError),
             stop=tenacity.stop_after_attempt(101),
             wait=tenacity.wait_none(),
             reraise=False,
+            sleep=sleep,
         )
         iters = 0
 
@@ -199,6 +220,7 @@ class TestTenacityBenchmark(unittest.TestCase):
             stop=tenacity.stop_after_attempt(max_attempts),
             wait=tenacity.wait_none(),
             reraise=False,
+            sleep=sleep,
         )
 
         log = logging.getLogger("TestTenacityBenchmark")
@@ -229,5 +251,6 @@ class TestTenacityBenchmark(unittest.TestCase):
             f"success_on={success_on}, "
             f"runs/sec={runs_per_sec:.0f}, "
             f"iters/sec={iters_per_sec:.0f}, "
-            f"elapsed={elapsed_secs:.3f}s"
+            f"elapsed={elapsed_secs:.3f}s, "
+            f"skip_zero_sleep={skip_zero_sleep}"
         )
