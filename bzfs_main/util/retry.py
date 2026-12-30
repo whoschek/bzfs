@@ -1245,7 +1245,12 @@ class RetryTemplate:
             call_context=self.call_context if call_context is _Sentinel.INHERIT else call_context,
         )
 
-    def wraps(self, fn: Callable[_P, _T]) -> Callable[_P, _T]:
+    def wraps(
+        self,
+        fn: Callable[_P, _T],
+        *,
+        on_exhaustion: Callable[[AttemptOutcome], _T] = on_exhaustion_raise,
+    ) -> Callable[_P, _T]:
         """Returns a wrapper function that forwards all arguments to ``fn`` and retries it using this template; thread-safe.
 
         Example Usage:
@@ -1253,11 +1258,13 @@ class RetryTemplate:
                 return x * 2
             func: Callable[[int], int] = retry_template.wraps(fn)
             y: int = func(5)  # returns 10
+
+        For an example that performs exception translation, see ``test_retry_examples.py#Wrap.as_retryable()``.
         """
 
         @functools.wraps(fn)
         def wrapped(*args: _P.args, **kwargs: _P.kwargs) -> _T:
-            return self.call_with_retries(fn=lambda _attempt: fn(*args, **kwargs))
+            return self.call_with_retries(fn=lambda attempt: fn(*args, **kwargs), on_exhaustion=on_exhaustion)
 
         return wrapped
 
@@ -1319,7 +1326,12 @@ class AsyncRetryTemplate:
             call_context=self.call_context if call_context is _Sentinel.INHERIT else call_context,
         )
 
-    def wraps(self, fn: Callable[_P, Awaitable[_T]]) -> Callable[_P, Coroutine[Any, Any, _T]]:
+    def wraps(
+        self,
+        fn: Callable[_P, Awaitable[_T]],
+        *,
+        on_exhaustion: Callable[[AttemptOutcome], _T | Awaitable[_T]] = on_exhaustion_raise,
+    ) -> Callable[_P, Coroutine[Any, Any, _T]]:
         """Returns a wrapper function that forwards all arguments to ``fn`` and retries it using this template; thread-safe.
 
         Example Usage:
@@ -1327,11 +1339,13 @@ class AsyncRetryTemplate:
                 return x * 2
             func: Callable[[int], Awaitable[int]] = retry_template.wraps(fn)
             y: int = await func(5)  # returns 10
+
+        For an example that performs exception translation, see ``test_retry_examples.py#AsyncWrap.as_retryable()``.
         """
 
         @functools.wraps(fn)
         async def wrapped_async(*args: _P.args, **kwargs: _P.kwargs) -> _T:
-            return await self.call_with_retries(fn=lambda _attempt: fn(*args, **kwargs))
+            return await self.call_with_retries(fn=lambda attempt: fn(*args, **kwargs), on_exhaustion=on_exhaustion)
 
         return wrapped_async
 
