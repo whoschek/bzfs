@@ -1,6 +1,6 @@
 # Changelog
 
-## [1.28.0] - Not yet released
+## [1.28.0] - January 1, 2027
 
 - [bzfs] feat: For more consistency,
   [--zfs-recv-o-include-regex](https://github.com/whoschek/bzfs#--zfs-recv-o-include-regex) now selects no ZFS
@@ -20,7 +20,8 @@
   1.10.5, as a workaround for this pv bug: https://codeberg.org/ivarch/pv/issues/189, and emit a corresponding warning
   in the log. More recent pv releases already contain a fix for the issue. Consider updating your pv release
   accordingly. For example, this currently affects Ubuntu-26.04 by default (but does not affect Ubuntu-24.04 or
-  RHEL-10/AlmaLinux-10 or RHEL-9/AlmaLinux-9 by default).
+  RHEL-10/AlmaLinux-10 or RHEL-9/AlmaLinux-9 by default). When `pv` is auto-disabled, progress reporting is unavailable
+  and `--bwlimit` is enforced only if the transfer uses `mbuffer`.
 - [bzfs] feat: Add
   [--force-overwrite-snapshotless-dataset](https://github.com/whoschek/bzfs#--force-overwrite-snapshotless-dataset) CLI
   option. This change improves safety by removing the zfs receive -F flag from full send/receives by default. It adds
@@ -36,8 +37,12 @@
   https://openzfs.github.io/openzfs-docs/man/master/8/zfs-allow.8.html
 
 - [bzfs] chore: Harden argument handling.
-- [bzfs] test: Use a dedicated test key pair. Also switch from RSA to ECDSA keys.
+- [bzfs] test: Use a dedicated test key pair. Also switch from RSA to ECDSA P-384 keys.
+- [bzfs] Also run nightly CI tests on zfs-2.4.5 and zfs-2.3.10.
 - [bzfs] Also run nightly CI tests on FreeBSD-15.2.
+- [bzfs] Refactored and finalized retry.py API.
+- [bzfs] markdown_from_argparse.py: Add `--check` CLI option.
+- For the full list of changes, see https://github.com/whoschek/bzfs/compare/v1.27.0...v1.28.0
 
 ## [1.27.0] - December 1, 2026
 
