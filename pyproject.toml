@@ -7,7 +7,7 @@ uv-install-script-sha256 = "1cf969be5fcc047c827961e3d01261692caa370a456a3c422cdb
 
 [project]
 name = "bzfs"
-version = "1.28.0.dev0"
+version = "1.28.0"
 
 description = """
 bzfs is a CLI built for highly reliable and scalable near real-time ZFS snapshot replication with minimal operational \
