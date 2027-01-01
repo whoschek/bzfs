@@ -31,7 +31,6 @@ from collections.abc import (
     Callable,
     Iterable,
     Mapping,
-    Sequence,
 )
 from enum import (
     Enum,
@@ -42,7 +41,6 @@ from typing import (
     Final,
     Generic,
     TypeVar,
-    Union,
     final,
     overload,
 )
@@ -85,7 +83,6 @@ def suite() -> unittest.TestSuite:
         TestGiveupExamples,
         TestMiscBackoffStrategies,
         TestWrap,
-        TestCallWithExceptionHandlers,
     ]
     return unittest.TestSuite(unittest.TestLoader().loadTestsFromTestCase(test_case) for test_case in test_cases)
 
@@ -147,7 +144,7 @@ class Wrap(Generic[_P, _R]):
                 if log is not None:
                     try:
                         log.exception("Ignoring unexpected callback exception")
-                    except Exception:
+                    except Exception:  # noqa: S110, RUF100
                         pass  # logging failures must not prevent returning the fallback
             return fallback
 
@@ -242,7 +239,7 @@ class AsyncWrap(Generic[_P, _R]):
                 if log is not None:
                     try:
                         log.exception("Ignoring unexpected callback exception")
-                    except Exception:
+                    except Exception:  # noqa: S110, RUF100
                         pass  # logging failures must not prevent returning the fallback
             return fallback
 
@@ -304,9 +301,9 @@ class TestWrap(unittest.IsolatedAsyncioTestCase):
         after_attempt = multi_after_attempt(
             [  # isolate failures of multiple independent callbacks in handler chain
                 Wrap(after_attempt_log_failure).ignore_exceptions(fallback=None),
-                Wrap(
-                    Wrap(_after_attempt_prometheus).when(lambda outcome: not outcome.is_terminated, fallback=None)
-                ).ignore_exceptions(exceptions=[OSError], fallback=None),
+                Wrap(_after_attempt_prometheus).ignore_exceptions(
+                    predicate=lambda outcome: not outcome.is_terminated, exceptions=[OSError], fallback=None
+                ),
                 Wrap(_after_attempt_telemetry).ignore_exceptions(fallback=None),
             ]
         )
@@ -344,9 +341,9 @@ class TestWrap(unittest.IsolatedAsyncioTestCase):
         after_attempt = multi_after_attempt_async(
             [  # isolate failures of multiple independent callbacks in handler chain
                 AsyncWrap(after_attempt_log_failure).ignore_exceptions(fallback=None),
-                AsyncWrap(
-                    AsyncWrap(_after_attempt_prometheus).when(lambda outcome: not outcome.is_terminated, fallback=None)
-                ).ignore_exceptions(exceptions=[OSError], fallback=None),
+                AsyncWrap(_after_attempt_prometheus).ignore_exceptions(
+                    predicate=lambda outcome: not outcome.is_terminated, exceptions=[OSError], fallback=None
+                ),
                 AsyncWrap(_after_attempt_telemetry).ignore_exceptions(fallback=None),
             ]
         )
@@ -531,7 +528,8 @@ class TestWrap(unittest.IsolatedAsyncioTestCase):
 
 #############################################################################
 def decorrelated_jitter_backoff_strategy(context: BackoffContext) -> tuple[int, int]:
-    """Decorrelated-jitter picks random sleep in [base, prev*3] with cap; next state is sleep."""
+    """Decorrelated-jitter picks random sleep in [base, prev*3] with cap; next state is sleep.
+    Requires a positive min_delay_nanos to be useful."""
     attempt: Attempt = context.attempt
     policy: RetryPolicy = attempt.policy
     prev_sleep_nanos: int = policy.min_delay_nanos if attempt.number == 1 else context.curr_max_delay_nanos
@@ -551,43 +549,6 @@ def backoff_from_retryable_error(retry_after: Callable[[RetryableError], int]) -
     return _strategy
 
 
-def retry_after_or_fallback_strategy(
-    *,
-    retry_after: Callable[[BackoffContext], int | None] = lambda backoff_context: getattr(
-        backoff_context.retryable_error, "retry_after_nanos", None
-    ),
-    fallback: BackoffStrategy = full_jitter_backoff_strategy,
-    max_jitter_nanos: int = 100 * 1_000_000,  # 100ms
-    honor_timeout_secs: bool = True,
-) -> BackoffStrategy:
-    """Returns an (immutable) BackoffStrategy that honors RetryableError.retry_after_nanos if present (or the result of a
-    custom ``retry_after`` callback), else delegates to fallback strategy. When retry_after_nanos is present, adds a random
-    value in [0, max_jitter_nanos] as jitter. honor_timeout_secs clamps the final result.
-
-    Interprets RetryableError.retry_after_nanos as a relative sleep duration (in nanoseconds) before the next attempt.
-
-    For example, this can be used to handle the Retry-After header of HTTP 429 "Too Many Requests" responses.
-    """
-    max_jitter_nanos = max(0, max_jitter_nanos)
-
-    def _strategy(context: BackoffContext) -> tuple[int, int]:
-        curr_max_delay_nanos: int = context.curr_max_delay_nanos
-        retry_after_nanos: int | None = retry_after(context)
-        if retry_after_nanos is None:
-            sleep_nanos, curr_max_delay_nanos = fallback(context)
-        else:
-            retry_after_nanos = max(0, retry_after_nanos)
-            retry_after_nanos = max(retry_after_nanos, context.attempt.policy.min_delay_nanos)
-            retry_after_nanos += context.rng.randint(0, max_jitter_nanos)
-            sleep_nanos = retry_after_nanos
-        if honor_timeout_secs:
-            remaining_nanos: int = max(0, context.attempt.policy.timeout_nanos - context.elapsed_nanos - 1)
-            sleep_nanos = min(sleep_nanos, remaining_nanos)
-        return sleep_nanos, curr_max_delay_nanos
-
-    return _strategy
-
-
 def retry_after_backoff_strategy(
     *,
     retry_after: Callable[[BackoffContext], int | None] = lambda backoff_context: getattr(
@@ -595,14 +556,16 @@ def retry_after_backoff_strategy(
     ),
     delegate: BackoffStrategy = full_jitter_backoff_strategy,
     max_jitter_nanos: int = 100 * 1_000_000,  # 100ms
-    honor_timeout_secs: bool = True,
 ) -> BackoffStrategy:
-    """Returns an (immutable) BackoffStrategy that combines RetryableError.retry_after_nanos if present (or the result of a
-    custom ``retry_after`` callback), and a delegate strategy; the combined sleep duration is the maximum of the delegate's
-    sleep duration and retry_after_nanos (after applying jitter). When retry_after_nanos is present, adds a random value in
-    [0, max_jitter_nanos] as jitter. honor_timeout_secs clamps the final result.
+    """Returns an immutable strategy that takes the maximum of the delegate's delay and the jittered Retry-After delay.
+    Without Retry-After, returns the delegate's result unchanged.
 
-    Interprets RetryableError.retry_after_nanos as a relative sleep duration (in nanoseconds) before the next attempt.
+    Supply a relative delay in nanoseconds via ``RetryableError.retry_after_nanos`` or a custom ``retry_after`` callback,
+    e.g. from the Retry-After header of HTTP 429 "Too Many Requests" responses. The strategy applies the policy minimum
+    before adding random jitter in [0, max_jitter_nanos].
+
+    The delay can exceed the remaining timeout.
+    Pass ``giveup=giveup_if_backoff_exceeds_deadline`` to skip retries scheduled at or after the deadline.
     """
     max_jitter_nanos = max(0, max_jitter_nanos)
 
@@ -611,13 +574,9 @@ def retry_after_backoff_strategy(
         sleep_nanos, curr_max_delay_nanos = delegate(context)
         retry_after_nanos: int | None = retry_after(context)
         if retry_after_nanos is not None:
-            retry_after_nanos = max(0, retry_after_nanos)
             retry_after_nanos = max(retry_after_nanos, context.attempt.policy.min_delay_nanos)
             retry_after_nanos += context.rng.randint(0, max_jitter_nanos)
             sleep_nanos = max(sleep_nanos, retry_after_nanos)
-        if honor_timeout_secs:
-            remaining_nanos: int = max(0, context.attempt.policy.timeout_nanos - context.elapsed_nanos - 1)
-            sleep_nanos = min(sleep_nanos, remaining_nanos)
         return sleep_nanos, curr_max_delay_nanos
 
     return _strategy
@@ -634,18 +593,6 @@ def jitter_backoff_strategy(
     def _strategy(context: BackoffContext) -> tuple[int, int]:
         sleep_nanos, curr_max_delay_nanos = delegate(context)
         sleep_nanos += context.rng.randint(0, max_jitter_nanos)
-        return sleep_nanos, curr_max_delay_nanos
-
-    return _strategy
-
-
-def max_elapsed_backoff_strategy(delegate: BackoffStrategy = full_jitter_backoff_strategy) -> BackoffStrategy:
-    """Returns an immutable BackoffStrategy that delegates to another strategy, and honors attempt.policy.timeout_secs."""
-
-    def _strategy(context: BackoffContext) -> tuple[int, int]:
-        sleep_nanos, curr_max_delay_nanos = delegate(context)
-        remaining_nanos: int = max(0, context.attempt.policy.timeout_nanos - context.elapsed_nanos - 1)
-        sleep_nanos = min(sleep_nanos, remaining_nanos)
         return sleep_nanos, curr_max_delay_nanos
 
     return _strategy
@@ -686,7 +633,7 @@ def linear_backoff_strategy(
 
 
 def chained_backoff_strategy(strategies: Iterable[BackoffStrategy]) -> BackoffStrategy:
-    """Returns a BackoffStrategy that walks a list of other strategies by retry count, then sticks to the last strategy."""
+    """Returns a BackoffStrategy that walks a list of strategies by attempt number, then sticks to the last strategy."""
     strategies = tuple(strategies)
     if not strategies:
         raise ValueError("chained_backoff_strategy requires at least one strategy")
@@ -705,7 +652,7 @@ def backoff_from_classifier(
         if backoff_context.retryable_error.category is not None
         else type(backoff_context.retryable_error.__cause__ or backoff_context.retryable_error)
     ),
-    strategies: Mapping[object, BackoffStrategy] | None = None,
+    strategies: Mapping[object, BackoffStrategy],
     fallback: BackoffStrategy = full_jitter_backoff_strategy,
 ) -> BackoffStrategy:
     """Returns a BackoffStrategy that uses the underlying strategy that corresponds to the retryable error category derived
@@ -715,12 +662,11 @@ def backoff_from_classifier(
     Assumes ``classifier(context)`` returns a stable category and ``strategies`` maps categories to BackoffStrategy values.
     The default classifier uses the underlying exception ``retryable_error.category`` or type (``retryable_error.__cause__``
     when present).
-    If ``strategies`` is ``None`` it behaves like an empty map; missing categories use ``fallback``.
     """
 
     def _strategy(context: BackoffContext) -> tuple[int, int]:
         error_category: object = classifier(context)
-        strategy: BackoffStrategy = strategies.get(error_category, fallback) if strategies is not None else fallback
+        strategy: BackoffStrategy = strategies.get(error_category, fallback)
         return strategy(context)
 
     return _strategy
@@ -797,7 +743,7 @@ class TestGiveupExamples(unittest.TestCase):
             backoff=backoff_from_classifier(
                 classifier=lambda backoff_context: backoff_context.retryable_error.category,
                 strategies={
-                    RetryableErrorCategory.THROTTLING: retry_after_or_fallback_strategy(),
+                    RetryableErrorCategory.THROTTLING: retry_after_backoff_strategy(),
                     RetryableErrorCategory.TRANSIENT: full_jitter_backoff_strategy,
                     RetryableErrorCategory.OTHER: lambda backoff_context: random_backoff_strategy(backoff_context),
                 },
@@ -907,12 +853,13 @@ class RetryIntegrationExamples(unittest.TestCase):
         _result: str = call_with_retries(
             fn=circuit_breaker(unreliable_operation, breaker),
             policy=retry_policy,
-            backoff=retry_after_or_fallback_strategy(retry_after=retry_after_circuit_breaker(breaker)),
+            backoff=retry_after_backoff_strategy(retry_after=retry_after_circuit_breaker(breaker)),
+            giveup=giveup_if_backoff_exceeds_deadline,
             log=log,
         )
 
     def demo_rate_limits_and_retry_after(self) -> None:
-        """Demonstrates how to integrate rate limits and honoring a Retry-After delay."""
+        """Demonstrates rate limiting and honoring the Retry-After header of HTTP 429 "Too Many Requests" responses."""
         import subprocess
 
         import limits  # type: ignore[import-not-found]  # see https://github.com/alisaifee/limits
@@ -975,7 +922,8 @@ class RetryIntegrationExamples(unittest.TestCase):
             fn=unreliable_operation,
             policy=retry_policy,
             before_attempt=rate_limited(limiter, limit, "ssh", "host1.example.com"),
-            backoff=retry_after_or_fallback_strategy(retry_after=retry_after),
+            backoff=retry_after_backoff_strategy(retry_after=retry_after),
+            giveup=giveup_if_backoff_exceeds_deadline,
             log=log,
         )
 
@@ -1170,8 +1118,9 @@ class TestMiscBackoffStrategies(unittest.TestCase):
         self.assertEqual([11_000_000_000], sleeps)
         self.assertEqual(1, mock_sleep.call_count)
 
-    def test_retry_after_or_fallback_strategy_delegates_when_retry_after_is_none(self) -> None:
-        policy = RetryPolicy(max_attempts=1, min_delay_secs=0, initial_max_delay_secs=0, max_delay_secs=10)
+    def test_retry_after_backoff_strategy_applies_minimum_and_jitter(self) -> None:
+        """Advance the delegate's state while preserving the minimum delay and jitter beyond the timeout."""
+        policy = RetryPolicy(min_delay_secs=1)
         attempt = Attempt(
             number=1,
             call_start_time_nanos=0,
@@ -1183,24 +1132,22 @@ class TestMiscBackoffStrategies(unittest.TestCase):
             call_context=None,
         )
         err = RetryableError("fail")
-        rng = random.Random(0)
+        rng = MagicMock(spec=random.Random)
+        rng.randint.return_value = 7
 
-        delegate = MagicMock(return_value=(111, 222))
-        backoff_strategy: BackoffStrategy = retry_after_or_fallback_strategy(fallback=delegate)
-        context = BackoffContext(attempt, 123, rng, 0, err)
+        delegate = MagicMock(return_value=(policy.min_delay_nanos, 2 * policy.min_delay_nanos))
+        backoff_strategy = retry_after_backoff_strategy(retry_after=lambda _context: 500, delegate=delegate)
+        elapsed_nanos = policy.timeout_nanos - 300
+        context = BackoffContext(attempt, policy.initial_max_delay_nanos, rng, elapsed_nanos, err)
         sleep_nanos, next_curr_max = backoff_strategy(context)
-        self.assertEqual(111, sleep_nanos)
-        self.assertEqual(222, next_curr_max)
-        delegate.assert_called_once()
-        (delegate_context,) = delegate.call_args.args
-        self.assertIs(attempt, delegate_context.attempt)
-        self.assertEqual(123, delegate_context.curr_max_delay_nanos)
-        self.assertIs(rng, delegate_context.rng)
-        self.assertEqual(0, delegate_context.elapsed_nanos)
-        self.assertIs(err, delegate_context.retryable_error)
+        self.assertEqual(policy.min_delay_nanos + 7, sleep_nanos)
+        self.assertEqual(2 * policy.min_delay_nanos, next_curr_max)
+        delegate.assert_called_once_with(context)
+        rng.randint.assert_called_once_with(0, 100 * 1_000_000)
 
-    def test_retry_after_or_fallback_strategy_does_not_delegate_when_retry_after_is_present(self) -> None:
-        policy = RetryPolicy(max_attempts=1, min_delay_secs=10, initial_max_delay_secs=0, max_delay_secs=10)
+    def test_retry_after_backoff_strategy_uses_max_of_delegate_and_retry_after(self) -> None:
+        """Return the longer delay even when it reaches or exceeds the deadline."""
+        policy = RetryPolicy(timeout_secs=1)
         attempt = Attempt(
             number=1,
             call_start_time_nanos=0,
@@ -1211,63 +1158,22 @@ class TestMiscBackoffStrategies(unittest.TestCase):
             log=None,
             call_context=None,
         )
-        err = RetryableError("fail")
-        setattr(err, "retry_after_nanos", 500)  # noqa: B010
-        rng = random.Random(0)
+        elapsed_nanos: int = policy.timeout_nanos - 100
 
-        delegate = MagicMock(side_effect=AssertionError("delegate must not be called"))
-        backoff_strategy: BackoffStrategy = retry_after_or_fallback_strategy(fallback=delegate)
-        sleep_nanos, next_curr_max = backoff_strategy(BackoffContext(attempt, 123, rng, 0, err))
-        max_jitter_nanos: int = 100 * 1_000_000
-        self.assertGreaterEqual(sleep_nanos, policy.min_delay_nanos)
-        self.assertLessEqual(sleep_nanos, policy.min_delay_nanos + max_jitter_nanos)
-        self.assertEqual(123, next_curr_max)
-        delegate.assert_not_called()
-
-    def test_retry_after_backoff_strategy_uses_max_of_delegate_and_retry_after_and_honors_max_elapsed(self) -> None:
-        policy = RetryPolicy(
-            max_attempts=1,
-            min_delay_secs=0,
-            initial_max_delay_secs=0,
-            max_delay_secs=10,
-            timeout_secs=1,
-        )
-        attempt = Attempt(
-            number=1,
-            call_start_time_nanos=0,
-            before_attempt_start_time_nanos=0,
-            attempt_start_time_nanos=0,
-            idle_nanos=0,
-            policy=policy,
-            log=None,
-            call_context=None,
-        )
-        elapsed_nanos: int = policy.timeout_nanos - 300
-
-        for retry_after_nanos, expected_sleep_nanos in [(500, 300 - 1), (50, 100)]:
+        for retry_after_nanos, expected_sleep_nanos in [(500, 500), (50, 100), (None, 100)]:
             with self.subTest(retry_after_nanos=retry_after_nanos):
                 err = RetryableError("fail")
-                setattr(err, "retry_after_nanos", retry_after_nanos)  # noqa: B010
+                if retry_after_nanos is not None:
+                    setattr(err, "retry_after_nanos", retry_after_nanos)  # noqa: B010
                 rng = random.Random(0)
                 delegate = MagicMock(return_value=(100, 222))
 
-                backoff_strategy: BackoffStrategy = retry_after_backoff_strategy(
-                    retry_after=lambda backoff_context: getattr(backoff_context.retryable_error, "retry_after_nanos", None),
-                    delegate=delegate,
-                    max_jitter_nanos=0,
-                    honor_timeout_secs=True,
-                )
+                backoff_strategy = retry_after_backoff_strategy(delegate=delegate, max_jitter_nanos=0)
                 context = BackoffContext(attempt, 123, rng, elapsed_nanos, err)
                 sleep_nanos, next_curr_max = backoff_strategy(context)
                 self.assertEqual(expected_sleep_nanos, sleep_nanos)
                 self.assertEqual(222, next_curr_max)
-                delegate.assert_called_once()
-                (delegate_context,) = delegate.call_args.args
-                self.assertIs(attempt, delegate_context.attempt)
-                self.assertEqual(123, delegate_context.curr_max_delay_nanos)
-                self.assertIs(rng, delegate_context.rng)
-                self.assertEqual(elapsed_nanos, delegate_context.elapsed_nanos)
-                self.assertIs(err, delegate_context.retryable_error)
+                delegate.assert_called_once_with(context)
 
     def test_jitter_backoff_strategy_adds_jitter_and_preserves_curr_max_delay_nanos(self) -> None:
         policy = RetryPolicy(max_attempts=1, min_delay_secs=0, initial_max_delay_secs=0, max_delay_secs=10)
@@ -1298,72 +1204,6 @@ class TestMiscBackoffStrategies(unittest.TestCase):
                 delegate.assert_called_once_with(context)
                 rng.randint.assert_called_once_with(0, expected_upper_bound)
 
-    def test_honor_max_elapsed_backoff_strategy_clamps_sleep_to_remaining_time_budget(self) -> None:
-        policy = RetryPolicy(
-            max_attempts=1,
-            min_delay_secs=0,
-            initial_max_delay_secs=0,
-            max_delay_secs=10,
-            timeout_secs=1,
-        )
-        attempt = Attempt(
-            number=1,
-            call_start_time_nanos=0,
-            before_attempt_start_time_nanos=0,
-            attempt_start_time_nanos=0,
-            idle_nanos=0,
-            policy=policy,
-            log=None,
-            call_context=None,
-        )
-        err = RetryableError("fail")
-        rng = random.Random(0)
-
-        delegate = MagicMock(return_value=(500, 222))
-        backoff_strategy: BackoffStrategy = max_elapsed_backoff_strategy(delegate=delegate)
-
-        elapsed_nanos = policy.timeout_nanos - 300
-        context = BackoffContext(attempt, 123, rng, elapsed_nanos, err)
-        sleep_nanos, next_curr_max = backoff_strategy(context)
-        self.assertEqual(300 - 1, sleep_nanos)
-        self.assertEqual(222, next_curr_max)
-        delegate.assert_called_once()
-        (delegate_context,) = delegate.call_args.args
-        self.assertIs(attempt, delegate_context.attempt)
-        self.assertEqual(123, delegate_context.curr_max_delay_nanos)
-        self.assertIs(rng, delegate_context.rng)
-        self.assertEqual(elapsed_nanos, delegate_context.elapsed_nanos)
-        self.assertIs(err, delegate_context.retryable_error)
-
-        delegate.reset_mock()
-        delegate.return_value = (100, 333)
-        context = BackoffContext(attempt, 123, rng, 0, err)
-        sleep_nanos, next_curr_max = backoff_strategy(context)
-        self.assertEqual(100, sleep_nanos)
-        self.assertEqual(333, next_curr_max)
-        delegate.assert_called_once()
-        (delegate_context,) = delegate.call_args.args
-        self.assertIs(attempt, delegate_context.attempt)
-        self.assertEqual(123, delegate_context.curr_max_delay_nanos)
-        self.assertIs(rng, delegate_context.rng)
-        self.assertEqual(0, delegate_context.elapsed_nanos)
-        self.assertIs(err, delegate_context.retryable_error)
-
-        delegate.reset_mock()
-        delegate.return_value = (100, 444)
-        elapsed_nanos = policy.timeout_nanos + 1
-        context = BackoffContext(attempt, 123, rng, elapsed_nanos, err)
-        sleep_nanos, next_curr_max = backoff_strategy(context)
-        self.assertEqual(0, sleep_nanos)
-        self.assertEqual(444, next_curr_max)
-        delegate.assert_called_once()
-        (delegate_context,) = delegate.call_args.args
-        self.assertIs(attempt, delegate_context.attempt)
-        self.assertEqual(123, delegate_context.curr_max_delay_nanos)
-        self.assertIs(rng, delegate_context.rng)
-        self.assertEqual(elapsed_nanos, delegate_context.elapsed_nanos)
-        self.assertIs(err, delegate_context.retryable_error)
-
     def test_chained_backoff_strategy(self) -> None:
         chained = chained_backoff_strategy(
             [
@@ -1376,7 +1216,8 @@ class TestMiscBackoffStrategies(unittest.TestCase):
         self.assertEqual([1_000_000_000, 2_000_000_000, 3_000_000_000, 3_000_000_000], sleeps)
         self.assertEqual(4, mock_sleep.call_count)
 
-    def test_backoff_from_classifier_selects_category_strategy(self) -> None:
+    @staticmethod
+    def _make_backoff_context(err: RetryableError) -> BackoffContext:
         policy = RetryPolicy(max_attempts=1, min_delay_secs=0, initial_max_delay_secs=0, max_delay_secs=10)
         attempt = Attempt(
             number=1,
@@ -1388,10 +1229,10 @@ class TestMiscBackoffStrategies(unittest.TestCase):
             log=None,
             call_context=None,
         )
-        err = RetryableError("fail")
-        rng = random.Random(0)
-        context = BackoffContext(attempt, 123, rng, 50, err)
+        return BackoffContext(attempt, 123, random.Random(0), 50, err)
 
+    def test_backoff_from_classifier_selects_category_strategy(self) -> None:
+        context = self._make_backoff_context(RetryableError("fail"))
         classifier = MagicMock(return_value=RetryableErrorCategory.THROTTLING)
         category_strategy = MagicMock(return_value=(111, 222))
         fallback = MagicMock(return_value=(333, 444))
@@ -1401,29 +1242,13 @@ class TestMiscBackoffStrategies(unittest.TestCase):
             strategies={RetryableErrorCategory.THROTTLING: category_strategy},
             fallback=fallback,
         )
-        sleep_nanos, next_curr_max = strategy(context)
-        self.assertEqual(111, sleep_nanos)
-        self.assertEqual(222, next_curr_max)
+        self.assertEqual((111, 222), strategy(context))
         classifier.assert_called_once_with(context)
         category_strategy.assert_called_once_with(context)
         fallback.assert_not_called()
 
     def test_backoff_from_classifier_uses_fallback_when_category_is_missing(self) -> None:
-        policy = RetryPolicy(max_attempts=1, min_delay_secs=0, initial_max_delay_secs=0, max_delay_secs=10)
-        attempt = Attempt(
-            number=1,
-            call_start_time_nanos=0,
-            before_attempt_start_time_nanos=0,
-            attempt_start_time_nanos=0,
-            idle_nanos=0,
-            policy=policy,
-            log=None,
-            call_context=None,
-        )
-        err = RetryableError("fail")
-        rng = random.Random(0)
-        context = BackoffContext(attempt, 123, rng, 50, err)
-
+        context = self._make_backoff_context(RetryableError("fail"))
         classifier = MagicMock(return_value=RetryableErrorCategory.OTHER)
         mapped_strategy = MagicMock(return_value=(111, 222))
         fallback = MagicMock(return_value=(333, 444))
@@ -1433,88 +1258,39 @@ class TestMiscBackoffStrategies(unittest.TestCase):
             strategies={RetryableErrorCategory.THROTTLING: mapped_strategy},
             fallback=fallback,
         )
-        sleep_nanos, next_curr_max = strategy(context)
-        self.assertEqual(333, sleep_nanos)
-        self.assertEqual(444, next_curr_max)
+        self.assertEqual((333, 444), strategy(context))
         classifier.assert_called_once_with(context)
         mapped_strategy.assert_not_called()
         fallback.assert_called_once_with(context)
 
     def test_backoff_from_classifier_treats_none_strategies_as_empty_map(self) -> None:
-        policy = RetryPolicy(max_attempts=1, min_delay_secs=0, initial_max_delay_secs=0, max_delay_secs=10)
-        attempt = Attempt(
-            number=1,
-            call_start_time_nanos=0,
-            before_attempt_start_time_nanos=0,
-            attempt_start_time_nanos=0,
-            idle_nanos=0,
-            policy=policy,
-            log=None,
-            call_context=None,
-        )
-        err = RetryableError("fail")
-        rng = random.Random(0)
-        context = BackoffContext(attempt, 123, rng, 50, err)
-
+        context = self._make_backoff_context(RetryableError("fail"))
         classifier = MagicMock(return_value=RetryableErrorCategory.OTHER)
         fallback = MagicMock(return_value=(555, 666))
-        strategy = backoff_from_classifier(
-            classifier=classifier,
-            fallback=fallback,
-        )
-        sleep_nanos, next_curr_max = strategy(context)
-        self.assertEqual(555, sleep_nanos)
-        self.assertEqual(666, next_curr_max)
+        strategy = backoff_from_classifier(classifier=classifier, strategies={}, fallback=fallback)
+        self.assertEqual((555, 666), strategy(context))
         classifier.assert_called_once_with(context)
         fallback.assert_called_once_with(context)
 
     def test_backoff_from_classifier_default_classifier_prefers_underlying_cause_type(self) -> None:
-        policy = RetryPolicy(max_attempts=1, min_delay_secs=0, initial_max_delay_secs=0, max_delay_secs=10)
-        attempt = Attempt(
-            number=1,
-            call_start_time_nanos=0,
-            before_attempt_start_time_nanos=0,
-            attempt_start_time_nanos=0,
-            idle_nanos=0,
-            policy=policy,
-            log=None,
-            call_context=None,
-        )
         try:
             raise RetryableError("fail") from ValueError("boom")
         except RetryableError as err:
-            context = BackoffContext(attempt, 123, random.Random(0), 50, err)
+            context = self._make_backoff_context(err)
 
         category_strategy = MagicMock(return_value=(111, 222))
         fallback = MagicMock(return_value=(333, 444))
         strategy = backoff_from_classifier(strategies={ValueError: category_strategy}, fallback=fallback)
-        sleep_nanos, next_curr_max = strategy(context)
-        self.assertEqual(111, sleep_nanos)
-        self.assertEqual(222, next_curr_max)
+        self.assertEqual((111, 222), strategy(context))
         category_strategy.assert_called_once_with(context)
         fallback.assert_not_called()
 
     def test_backoff_from_classifier_default_classifier_uses_retryable_error_type_without_cause(self) -> None:
-        policy = RetryPolicy(max_attempts=1, min_delay_secs=0, initial_max_delay_secs=0, max_delay_secs=10)
-        attempt = Attempt(
-            number=1,
-            call_start_time_nanos=0,
-            before_attempt_start_time_nanos=0,
-            attempt_start_time_nanos=0,
-            idle_nanos=0,
-            policy=policy,
-            log=None,
-            call_context=None,
-        )
-        err = RetryableError("fail")
-        context = BackoffContext(attempt, 123, random.Random(0), 50, err)
-
+        context = self._make_backoff_context(RetryableError("fail"))
         category_strategy = MagicMock(return_value=(555, 666))
         fallback = MagicMock(return_value=(333, 444))
         strategy = backoff_from_classifier(strategies={RetryableError: category_strategy}, fallback=fallback)
-        sleep_nanos, next_curr_max = strategy(context)
-        self.assertEqual(555, sleep_nanos)
-        self.assertEqual(666, next_curr_max)
+        self.assertEqual((555, 666), strategy(context))
         category_strategy.assert_called_once_with(context)
         fallback.assert_not_called()
 
@@ -1603,332 +1379,3 @@ class TestMiscBackoffStrategies(unittest.TestCase):
         self.assertEqual([call(4, 12), call(4, 15)], rng.randint.call_args_list)
         self.assertEqual([retry_policy.initial_max_delay_nanos, 5], seen_state)
         self.assertEqual([5, 6], retry_sleep_nanos)
-
-
-#############################################################################
-_T = TypeVar("_T")
-ExceptionPredicate = Union[bool, Callable[[BaseException], bool]]  # Type alias
-
-
-def call_with_exception_handlers(
-    fn: Callable[[], _T],  # typically a lambda
-    *,
-    continue_scanning_if_no_predicate_matches: bool = False,
-    handlers: Mapping[type[BaseException], Sequence[tuple[ExceptionPredicate, Callable[[BaseException], _T]]]],
-) -> _T:
-    """Convenience function that calls ``fn`` and returns its result; on exception runs the first matching handler in a per-
-    exception handler chain; composes independent handlers via predicates into one function, in Event-Predicate-Action style.
-
-    Lookup uses the exception type's Method Resolution Order (most-specific class in the exception class hierarchy wins). For
-    the first class that exists as a key in ``handlers``, its chain is scanned in order. Each chain element is
-    ``(predicate, handler)`` where ``predicate`` is either ``True`` (always matches), ``False`` (disabled), or
-    ``predicate(exc) -> bool``. The first matching handler is called with the exception and its return value is returned. If
-    no predicate matches then, by default, the original exception is re-raised and no less-specific handler chains are
-    consulted. Set ``continue_scanning_if_no_predicate_matches=True`` to continue scanning exception base classes instead.
-
-    Typically (but not necessarily) the handler raises a ``RetryableError``, via ``raise_retryable_error_from`` or similar.
-    Or it may raise another exception type (which will not be retried), or even return a fallback value instead of raising.
-
-    Example: turn transient ssh/zfs command failures into RetryableError for call_with_retries(), including feature flags:
-
-        def run_remote(attempt: Attempt) -> str:
-            p = subprocess.run(["ssh", "foo.example.com", "zfs", "list", "-H"], text=True, capture_output=True, check=True)
-            return p.stdout
-
-        def fn(attempt: Attempt) -> str:
-            return call_with_exception_handlers(
-                fn=lambda: run_remote(attempt),
-                handlers={
-                    TimeoutError: [(True, raise_retryable_error_from)],
-                    ConnectionResetError: [(True, lambda exc: raise_retryable_error_from(exc, display_msg="ssh reset"))],
-                    subprocess.CalledProcessError: [
-                        (lambda exc: exc.returncode == 255, lambda exc: raise_retryable_error_from(exc, display_msg="ssh error")),
-                        (lambda exc: "cannot receive" in (exc.stderr or ""), lambda exc: raise_retryable_error_from(exc, display_msg="zfs recv")),
-                    ],
-                    OSError: [
-                        (lambda exc: getattr(exc, "errno", None) in {errno.ETIMEDOUT, errno.EHOSTUNREACH},
-                         lambda exc: raise_retryable_error_from(exc, display_msg=f"network: {exc}")),
-                        (False, lambda exc: raise_retryable_error_from(exc, display_msg="disabled handler example")),
-                    ],
-                },
-            )
-
-        stdout: str = call_with_retries(fn=fn, policy=RetryPolicy(max_attempts=4))
-
-    Example: return a fallback value (no retry loop required):
-
-        def read_optional_file(path: str) -> str:
-            return call_with_exception_handlers(
-                fn=lambda: open(path, encoding="utf-8").read(),
-                handlers={FileNotFoundError: [(True, lambda _exc: "")]},
-            )
-    """
-    try:
-        return fn()
-    except BaseException as exc:
-        for cls in type(exc).__mro__:
-            handler_chain = handlers.get(cls)
-            if handler_chain is not None:
-                for predicate, handler in handler_chain:
-                    if predicate is True or (predicate is not False and predicate(exc)):
-                        return handler(exc)
-                if not continue_scanning_if_no_predicate_matches:
-                    raise
-        raise
-
-
-#############################################################################
-class TestCallWithExceptionHandlers(unittest.TestCase):
-    def test_call_with_exception_handlers_success_returns_value(self) -> None:
-        self.assertEqual("ok", call_with_exception_handlers(lambda: "ok", handlers={}))
-
-    def test_call_with_exception_handlers_no_match_reraises_original_exception(self) -> None:
-        err = ValueError("x")
-
-        def fn() -> None:
-            raise err
-
-        with self.assertRaises(ValueError) as cm:
-            call_with_exception_handlers(fn, handlers={KeyError: [(True, raise_retryable_error_from)]})
-        self.assertIs(err, cm.exception)
-
-    def test_call_with_exception_handlers_uses_base_class_handler_if_needed(self) -> None:
-        calls: list[str] = []
-
-        def fn() -> str:
-            raise KeyError("x")
-
-        def handler(exc: BaseException) -> str:
-            calls.append(type(exc).__name__)
-            return "handled"
-
-        self.assertEqual(
-            "handled",
-            call_with_exception_handlers(
-                fn,
-                handlers={
-                    Exception: [(True, lambda exc: handler(exc))],
-                    OSError: [(True, lambda exc: raise_retryable_error_from(exc, display_msg=f"OSError: {exc}"))],
-                },
-            ),
-        )
-        self.assertEqual(["KeyError"], calls)
-
-    def test_call_with_exception_handlers_uses_most_specific_handler(self) -> None:
-        calls: list[str] = []
-
-        def fn() -> str:
-            raise KeyError("x")
-
-        def base_handler(_exc: BaseException) -> str:
-            calls.append("base")
-            return "base"
-
-        def key_handler(_exc: BaseException) -> str:
-            calls.append("key")
-            return "key"
-
-        self.assertEqual(
-            "key",
-            call_with_exception_handlers(
-                fn,
-                handlers={
-                    Exception: [(True, base_handler)],
-                    KeyError: [(True, key_handler)],
-                },
-            ),
-        )
-        self.assertEqual(["key"], calls)
-
-    def test_call_with_exception_handlers_raise_retryable_error_from(self) -> None:
-        err = KeyError("x")
-
-        def fn() -> None:
-            raise err
-
-        with self.assertRaises(RetryableError) as cm:
-            call_with_exception_handlers(fn, handlers={KeyError: [(True, raise_retryable_error_from)]})
-        self.assertIs(err, cm.exception.__cause__)
-        self.assertEqual((), cm.exception.args)
-        self.assertEqual("KeyError", cm.exception.display_msg_str())
-
-    def test_call_with_exception_handlers_propagates_handler_exception(self) -> None:
-        err = KeyError("x")
-
-        def fn() -> None:
-            raise err
-
-        def handler(exc: BaseException) -> None:
-            self.assertIs(err, exc)
-            raise RetryableError("boom") from exc
-
-        with self.assertRaises(RetryableError) as cm:
-            call_with_exception_handlers(fn, handlers={KeyError: [(True, handler)]})
-        self.assertIs(err, cm.exception.__cause__)
-
-    def test_call_with_exception_handlers_predicate_types_and_order(self) -> None:
-        calls: list[str] = []
-        err = OSError("network glitch")
-
-        def fn() -> str:
-            raise err
-
-        def pred_false(_exc: BaseException) -> bool:
-            calls.append("pred_false")
-            return False
-
-        def handler(_exc: BaseException) -> str:
-            calls.append("handler")
-            return "handled"
-
-        def handler_disabled(_exc: BaseException) -> str:
-            calls.append("handler_disabled")
-            return "disabled"
-
-        self.assertEqual(
-            "handled",
-            call_with_exception_handlers(
-                fn,
-                handlers={
-                    OSError: [
-                        (False, handler_disabled),
-                        (pred_false, handler_disabled),
-                        (True, handler),
-                    ],
-                },
-            ),
-        )
-        self.assertEqual(["pred_false", "handler"], calls)
-
-    def test_call_with_exception_handlers_callable_predicate_true_runs_handler(self) -> None:
-        calls: list[str] = []
-        err = OSError("network glitch")
-
-        def fn() -> str:
-            raise err
-
-        def pred_true(_exc: BaseException) -> bool:
-            calls.append("pred_true")
-            return True
-
-        def handler(_exc: BaseException) -> str:
-            calls.append("handler")
-            return "handled"
-
-        def handler_never(_exc: BaseException) -> str:
-            calls.append("handler_never")
-            return "never"
-
-        self.assertEqual(
-            "handled",
-            call_with_exception_handlers(
-                fn,
-                handlers={
-                    OSError: [
-                        (pred_true, handler),
-                        (True, handler_never),
-                    ],
-                },
-            ),
-        )
-        self.assertEqual(["pred_true", "handler"], calls)
-
-    def test_call_with_exception_handlers_chain_present_but_no_predicate_matches_reraises(self) -> None:
-        calls: list[str] = []
-        err = KeyError("x")
-
-        def fn() -> str:
-            raise err
-
-        def base_handler(_exc: BaseException) -> str:
-            calls.append("base_handler")
-            return "base"
-
-        def pred_false(_exc: BaseException) -> bool:
-            calls.append("pred_false")
-            return False
-
-        def never_called_handler(_exc: BaseException) -> str:
-            calls.append("never_called_handler")
-            return "nope"
-
-        with self.assertRaises(KeyError) as cm:
-            call_with_exception_handlers(
-                fn,
-                handlers={
-                    KeyError: [
-                        (False, never_called_handler),
-                        (pred_false, never_called_handler),
-                    ],
-                    Exception: [(True, base_handler)],
-                },
-            )
-        self.assertIs(err, cm.exception)
-        self.assertEqual(["pred_false"], calls)
-
-    def test_call_with_exception_handlers_empty_chain_reraises_and_shadows_base_chain(self) -> None:
-        calls: list[str] = []
-        err = KeyError("x")
-
-        def fn() -> str:
-            raise err
-
-        def base_handler(_exc: BaseException) -> str:
-            calls.append("base_handler")
-            return "base"
-
-        with self.assertRaises(KeyError) as cm:
-            call_with_exception_handlers(
-                fn,
-                handlers={
-                    KeyError: [],
-                    Exception: [(True, base_handler)],
-                },
-            )
-        self.assertIs(err, cm.exception)
-        self.assertEqual([], calls)
-
-    def test_call_with_exception_handlers_fall_through_to_base_class_chain_if_enabled(self) -> None:
-        calls: list[str] = []
-        err = KeyError("x")
-
-        def fn() -> str:
-            raise err
-
-        def pred_false(_exc: BaseException) -> bool:
-            calls.append("pred_false")
-            return False
-
-        def base_handler(_exc: BaseException) -> str:
-            calls.append("base_handler")
-            return "base"
-
-        self.assertEqual(
-            "base",
-            call_with_exception_handlers(
-                fn,
-                continue_scanning_if_no_predicate_matches=True,
-                handlers={
-                    KeyError: [
-                        (False, base_handler),
-                        (pred_false, base_handler),
-                    ],
-                    Exception: [(True, base_handler)],
-                },
-            ),
-        )
-        self.assertEqual(["pred_false", "base_handler"], calls)
-
-        calls = []
-        self.assertEqual(
-            "base",
-            call_with_exception_handlers(
-                fn,
-                continue_scanning_if_no_predicate_matches=True,
-                handlers={
-                    KeyError: [],
-                    Exception: [(True, base_handler)],
-                },
-            ),
-        )
-        self.assertEqual(["base_handler"], calls)

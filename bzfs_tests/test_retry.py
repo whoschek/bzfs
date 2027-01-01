@@ -65,6 +65,7 @@ from bzfs_main.util.retry import (
     multi_after_attempt,
     no_giveup,
     on_exhaustion_raise,
+    raise_retryable_error_from,
     retry_immediately_once_backoff_strategy,
 )
 
@@ -411,6 +412,15 @@ class TestCallWithRetries(unittest.TestCase):
 
         with self.assertRaises(ValueError):
             call_with_retries(fn, policy=retry_policy, log=MagicMock(spec=Logger))
+
+    def test_raise_retryable_error_from(self) -> None:
+        """Preserve the cause and use its type name as the default display message."""
+        err = KeyError("x")
+        with self.assertRaises(RetryableError) as cm:
+            raise_retryable_error_from(err)
+        self.assertIs(err, cm.exception.__cause__)
+        self.assertEqual((), cm.exception.args)
+        self.assertEqual("KeyError", cm.exception.display_msg_str())
 
     def test_call_with_retries_retryable_without_cause_raises_retry_error(self) -> None:
         """Ensures that if RetryableError has no __cause__, exhaustion raises RetryExhaustedError with the RetryableError as the
